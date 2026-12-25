@@ -256,7 +256,9 @@ export type GoldMarket = {
   distLow52wPct: number;
   delayed: boolean;
   asOf: string;
-  session: "AM" | "PM";
+  session?: "AM" | "PM";
+  cadence: string;
+  delayLabel?: string;
   updatedAt: string;
   source: SourceMeta;
 };

@@ -338,11 +338,13 @@ export const FALLBACK_GOLD_MARKET: GoldMarket = {
   delayed: true,
   asOf: "2026-12-24",
   session: "AM",
+  cadence: "Delayed LBMA daily fix",
+  delayLabel: "Delayed · LBMA AM · Dec 24, 2026",
   updatedAt: "2026-12-25T00:00:00.000Z",
   source: {
     state: "fallback",
     label: "Placeholder snapshot",
-    detail: "World Gold Council LBMA Gold Price was unreachable. Showing a labeled delayed snapshot with retry.",
+    detail: "Gold API and the World Gold Council LBMA Gold Price were unreachable. Showing a labeled delayed snapshot with retry.",
   },
 };
 

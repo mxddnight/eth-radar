@@ -18,6 +18,7 @@ import type {
   DashboardPayload,
   EthDashboardPayload,
   GoldMarket,
+  GoldRatios,
   EtfDay,
   EtfFlows,
   EtfIssuerRow,
@@ -129,7 +130,7 @@ export async function loadMarket(): Promise<MarketPulse> {
 
 export async function loadMarketPulse(
   asset: AssetId = "eth",
-): Promise<{ updatedAt: string; market: MarketPulse | GoldMarket }> {
+): Promise<{ updatedAt: string; market: MarketPulse | GoldMarket; ratios?: GoldRatios }> {
   if (asset === "sol") return loadSolMarketPulse();
   if (asset === "gold") return loadGoldMarketPulse();
   const market = await loadMarket();
