@@ -1,5 +1,7 @@
 export type SourceState = "live" | "cached" | "fallback";
 
+export type AssetId = "eth" | "sol";
+
 export type SourceMeta = {
   state: SourceState;
   label: string;
@@ -7,10 +9,11 @@ export type SourceMeta = {
 };
 
 export type MarketPulse = {
+  asset: AssetId;
   priceUsd: number;
   change24h: number;
   change7d: number;
-  ethBtc: number;
+  btcRatio: number;
   marketCap: number;
   volume24h: number;
   updatedAt: string;
@@ -141,9 +144,87 @@ export type NewsFeed = {
   source: SourceMeta;
 };
 
-export type DashboardPayload = {
+export type Regime = "Trend" | "Chop";
+export type Bias = "Bullish" | "Bearish" | "Neutral";
+export type SetupStatus = "Watching" | "Broke" | "Retesting" | "Retest held";
+
+export type StructureLevels = {
+  priorDayHigh: number;
+  priorDayLow: number;
+  priorWeekHigh: number;
+  priorWeekLow: number;
+  avwapSwingLow: number | null;
+  avwapSwingHigh: number | null;
+  lastSwingHigh: number | null;
+  lastSwingLow: number | null;
+};
+
+export type TimeframeRead = {
+  timeframe: "1D" | "4H";
+  regime: Regime;
+  bias: Bias;
+  adx: number;
+  ema20: number;
+  ema50: number;
+  ema200: number;
+  atr: number;
+  atrPct: number;
+  close: number;
+  closedAt: string;
+  levels: StructureLevels;
+  setupStatus: SetupStatus;
+  setupLabel: string;
+  setupLevel: string | null;
+};
+
+export type StructureRead = {
+  daily: TimeframeRead;
+  h4: TimeframeRead;
+  updatedAt: string;
+  source: SourceMeta;
+};
+
+export type SolanaNetwork = {
+  tps: number;
+  nonVoteTps: number;
+  slotTimeMs: number;
+  health: string;
+  clusterStatus: string;
+  medianPriorityFee: number;
+  baseFeeLamports: number;
+  sampleCount: number;
+  updatedAt: string;
+  source: SourceMeta;
+};
+
+export type SolanaDefi = {
+  tvl: number;
+  tvlChange7d: number | null;
+  dexVolume24h: number;
+  dexVolume7d: number;
+  dexChange1d: number | null;
+  updatedAt: string;
+  source: SourceMeta;
+};
+
+export type SolStakingSnapshot = {
+  stakedPct: number;
+  stakedSol: number;
+  totalSupplySol: number;
+  inflationPct: number;
+  aprPct: number;
+  apyPct: number;
+  validatorCount: number;
+  epoch: number;
+  updatedAt: string;
+  source: SourceMeta;
+};
+
+export type EthDashboardPayload = {
+  asset: "eth";
   updatedAt: string;
   market: MarketPulse;
+  structure: StructureRead;
   take: TodaysTake;
   etf: EtfFlows;
   staking: StakingSnapshot;
@@ -151,3 +232,18 @@ export type DashboardPayload = {
   l2: L2Scoreboard;
   news: NewsFeed;
 };
+
+export type SolDashboardPayload = {
+  asset: "sol";
+  updatedAt: string;
+  market: MarketPulse;
+  structure: StructureRead;
+  take: TodaysTake;
+  etf: EtfFlows;
+  staking: SolStakingSnapshot;
+  network: SolanaNetwork;
+  defi: SolanaDefi;
+  news: NewsFeed;
+};
+
+export type DashboardPayload = EthDashboardPayload | SolDashboardPayload;

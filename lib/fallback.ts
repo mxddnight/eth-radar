@@ -1,17 +1,24 @@
 import type {
+  AssetId,
   EtfFlows,
   L2Scoreboard,
   MarketPulse,
   NewsFeed,
+  SolanaDefi,
+  SolanaNetwork,
+  SolStakingSnapshot,
   StakingSnapshot,
+  StructureRead,
+  TimeframeRead,
   Upgrade,
 } from "./types";
 
 export const FALLBACK_MARKET: MarketPulse = {
+  asset: "eth",
   priceUsd: 1560.52,
   change24h: 2.22,
   change7d: 6.08,
-  ethBtc: 0.03167,
+  btcRatio: 0.03167,
   marketCap: 190_901_481_763,
   volume24h: 11_865_715_959,
   updatedAt: "2026-12-25T00:47:52.000Z",
@@ -19,6 +26,22 @@ export const FALLBACK_MARKET: MarketPulse = {
     state: "fallback",
     label: "Placeholder snapshot",
     detail: "CoinGecko was unreachable. Showing a labeled snapshot with retry.",
+  },
+};
+
+export const FALLBACK_SOL_MARKET: MarketPulse = {
+  asset: "sol",
+  priceUsd: 61.51,
+  change24h: 0.4,
+  change7d: -2.1,
+  btcRatio: 0.001247,
+  marketCap: 34_000_000_000,
+  volume24h: 2_400_000_000,
+  updatedAt: "2026-12-25T00:47:52.000Z",
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail: "CoinGecko was unreachable. Showing a labeled SOL snapshot with retry.",
   },
 };
 
@@ -235,6 +258,198 @@ export const FALLBACK_NEWS: NewsFeed = {
       takeaway: "Placeholder: PQ migration is now a first-order roadmap item, not a distant research topic.",
       href: "https://vitalik.eth.limo/",
       categories: ["Protocol & Upgrades"],
+    },
+  ],
+};
+
+function placeholderTimeframe(timeframe: "1D" | "4H", close: number): TimeframeRead {
+  return {
+    timeframe,
+    regime: "Chop",
+    bias: "Neutral",
+    adx: 16,
+    ema20: close,
+    ema50: close,
+    ema200: close,
+    atr: close * 0.03,
+    atrPct: 3,
+    close,
+    closedAt: "2026-12-24T00:00:00.000Z",
+    levels: {
+      priorDayHigh: close * 1.02,
+      priorDayLow: close * 0.98,
+      priorWeekHigh: close * 1.05,
+      priorWeekLow: close * 0.95,
+      avwapSwingLow: close * 0.99,
+      avwapSwingHigh: close * 1.01,
+      lastSwingHigh: close * 1.03,
+      lastSwingLow: close * 0.97,
+    },
+    setupStatus: "Watching",
+    setupLabel: "Watching",
+    setupLevel: null,
+  };
+}
+
+export const FALLBACK_STRUCTURE: Record<AssetId, StructureRead> = {
+  eth: {
+    daily: placeholderTimeframe("1D", 1560.52),
+    h4: placeholderTimeframe("4H", 1560.52),
+    updatedAt: "2026-12-25T00:00:00.000Z",
+    source: {
+      state: "fallback",
+      label: "Placeholder snapshot",
+      detail: "Candle sources were unreachable. Showing a labeled structure snapshot with retry.",
+    },
+  },
+  sol: {
+    daily: placeholderTimeframe("1D", 61.51),
+    h4: placeholderTimeframe("4H", 61.51),
+    updatedAt: "2026-12-25T00:00:00.000Z",
+    source: {
+      state: "fallback",
+      label: "Placeholder snapshot",
+      detail: "Candle sources were unreachable. Showing a labeled SOL structure snapshot with retry.",
+    },
+  },
+};
+
+export const SOL_ISSUER_CUMULATIVE_AS_OF = "2026-12-25";
+
+export const SOL_ISSUER_CUMULATIVE_M: Record<string, number> = {
+  BSOL: 1077.5,
+  VSOL: 19.1,
+  FSOL: 211.9,
+  TSOL: -100.2,
+  SOEZ: 12.6,
+  MSOL: 38.0,
+  GSOL: 122.9,
+};
+
+export const FALLBACK_SOL_ETF: EtfFlows = {
+  dailyNet: 4.1,
+  dailyDate: "2026-12-24",
+  sevenDayNet: -2.3,
+  cumulative: 1390,
+  issuerCumulativeAsOf: SOL_ISSUER_CUMULATIVE_AS_OF,
+  updatedAt: "2026-12-25T00:00:00.000Z",
+  days: [
+    { date: "2026-12-16", net: 0, issuers: { BSOL: 0, VSOL: 0, FSOL: 0, TSOL: 0, SOEZ: 0, MSOL: 0, GSOL: 0 } },
+    { date: "2026-12-17", net: 0, issuers: { BSOL: 0, VSOL: 0, FSOL: 0, TSOL: 0, SOEZ: 0, MSOL: 0, GSOL: 0 } },
+    { date: "2026-12-18", net: 0, issuers: { BSOL: 0, VSOL: 0, FSOL: 0, TSOL: 0, SOEZ: 0, MSOL: 0, GSOL: 0 } },
+    { date: "2026-12-21", net: -6.4, issuers: { BSOL: -6.5, VSOL: 0, FSOL: 0, TSOL: 0.1, SOEZ: 0, MSOL: 0, GSOL: 0 } },
+    { date: "2026-12-22", net: 0, issuers: { BSOL: 0, VSOL: 0, FSOL: 0, TSOL: 0, SOEZ: 0, MSOL: 0, GSOL: 0 } },
+    { date: "2026-12-23", net: 0, issuers: { BSOL: 0, VSOL: 0, FSOL: 0, TSOL: 0, SOEZ: 0, MSOL: 0, GSOL: 0 } },
+    { date: "2026-12-24", net: 4.1, issuers: { BSOL: 0, VSOL: 0, FSOL: 0, TSOL: 0, SOEZ: 0, MSOL: 0, GSOL: 4.1 } },
+  ],
+  issuers: [
+    { ticker: "BSOL", name: "Bitwise Solana Staking ETF", issuer: "Bitwise", daily: 0, sevenDay: -6.5, cumulative: 1077.5 },
+    { ticker: "VSOL", name: "VanEck Solana ETF", issuer: "VanEck", daily: 0, sevenDay: 0, cumulative: 19.1 },
+    { ticker: "FSOL", name: "Fidelity Solana Fund", issuer: "Fidelity", daily: 0, sevenDay: 0, cumulative: 211.9 },
+    { ticker: "TSOL", name: "21Shares Solana ETF", issuer: "21Shares", daily: 0, sevenDay: 0.1, cumulative: -100.2 },
+    { ticker: "SOEZ", name: "Franklin Solana ETF", issuer: "Franklin", daily: 0, sevenDay: 0, cumulative: 12.6 },
+    { ticker: "MSOL", name: "Morgan Stanley Solana Trust", issuer: "Morgan Stanley", daily: 0, sevenDay: 0, cumulative: 38.0 },
+    { ticker: "GSOL", name: "Grayscale Solana Trust", issuer: "Grayscale", daily: 4.1, sevenDay: 4.1, cumulative: 122.9 },
+  ],
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail: "SOL ETF HTML scrape failed. Figures are a labeled Farside-based snapshot in US$ millions.",
+  },
+};
+
+export const FALLBACK_SOL_STAKING: SolStakingSnapshot = {
+  stakedPct: 65.1,
+  stakedSol: 416_540_289,
+  totalSupplySol: 639_857_730,
+  inflationPct: 3.5,
+  aprPct: 5.37,
+  apyPct: 5.51,
+  validatorCount: 642,
+  epoch: 1124,
+  updatedAt: "2026-12-25T00:00:00.000Z",
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail: "Solana RPC staking reads failed. Showing a labeled snapshot with retry.",
+  },
+};
+
+export const FALLBACK_SOL_NETWORK: SolanaNetwork = {
+  tps: 1450,
+  nonVoteTps: 1450,
+  slotTimeMs: 400,
+  health: "unknown",
+  clusterStatus: "Status unavailable",
+  medianPriorityFee: 0,
+  baseFeeLamports: 5000,
+  sampleCount: 0,
+  updatedAt: "2026-12-25T00:00:00.000Z",
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail: "Official Solana RPC and status feeds were unreachable. Showing a labeled snapshot with retry.",
+  },
+};
+
+export const FALLBACK_SOL_DEFI: SolanaDefi = {
+  tvl: 4_123_924_064,
+  tvlChange7d: null,
+  dexVolume24h: 1_385_873_471,
+  dexVolume7d: 7_227_439_319,
+  dexChange1d: 11.4,
+  updatedAt: "2026-12-25T00:00:00.000Z",
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail: "DefiLlama was unreachable. Showing a labeled Solana TVL and DEX snapshot with retry.",
+  },
+};
+
+export const FALLBACK_SOL_NEWS: NewsFeed = {
+  failedSources: ["CoinDesk", "The Block", "Decrypt", "SolanaFloor"],
+  updatedAt: "2026-12-25T00:00:00.000Z",
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail: "SOL news feeds were blocked. Showing labeled placeholder headlines with retry.",
+  },
+  items: [
+    {
+      id: "sol-fb-1",
+      source: "SolanaFloor",
+      headline: "Solana Seeker hardware and app launches stay in focus",
+      publishedAt: "2026-12-24T16:00:00.000Z",
+      takeaway: "Placeholder: ecosystem shipping remains a live SOL demand signal.",
+      href: "https://solanafloor.com/",
+      categories: ["Protocol & Upgrades"],
+    },
+    {
+      id: "sol-fb-2",
+      source: "CoinDesk",
+      headline: "Spot SOL ETF tape stays mixed after a quiet week",
+      publishedAt: "2026-12-24T21:00:00.000Z",
+      takeaway: "Placeholder: watch whether GSOL creations offset Bitwise redemptions.",
+      href: "https://www.coindesk.com/",
+      categories: ["ETFs & Institutions"],
+    },
+    {
+      id: "sol-fb-3",
+      source: "The Block",
+      headline: "Solana DEX volume remains a core on-chain activity print",
+      publishedAt: "2026-12-24T12:00:00.000Z",
+      takeaway: "Placeholder: DEX volume is a live usage signal for SOL blockspace.",
+      href: "https://www.theblock.co/",
+      categories: ["L2s & DeFi"],
+    },
+    {
+      id: "sol-fb-4",
+      source: "Decrypt",
+      headline: "Exploit probes keep Solana DeFi risk in view",
+      publishedAt: "2026-12-24T10:00:00.000Z",
+      takeaway: "Placeholder: application-layer incidents can hit SOL beta even if the cluster stays healthy.",
+      href: "https://decrypt.co/",
+      categories: ["Risks"],
     },
   ],
 };

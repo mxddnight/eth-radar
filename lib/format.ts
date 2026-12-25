@@ -35,6 +35,17 @@ export function formatEth(value: number): string {
   return `${value.toFixed(1)} ETH`;
 }
 
+export function formatSol(value: number): string {
+  if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M SOL`;
+  if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(1)}K SOL`;
+  return `${value.toFixed(1)} SOL`;
+}
+
+export function formatTps(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  return `${Math.round(value).toLocaleString("en-US")} TPS`;
+}
+
 export function formatTvlEth(value: number | null): string {
   if (value === null || Number.isNaN(value)) return "—";
   const abs = Math.abs(value);

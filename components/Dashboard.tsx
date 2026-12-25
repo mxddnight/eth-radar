@@ -1,8 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { clsChange, formatAsOf, formatCompactUsd, formatEth, formatMillions, formatPct, formatTime, formatTvlEth, formatUsd } from "@/lib/format";
-import type { DashboardPayload, MarketPulse, NewsCategory, SourceMeta, Upgrade } from "@/lib/types";
+import {
+  clsChange,
+  formatAsOf,
+  formatCompactUsd,
+  formatEth,
+  formatMillions,
+  formatPct,
+  formatSol,
+  formatTime,
+  formatTps,
+  formatTvlEth,
+  formatUsd,
+} from "@/lib/format";
+import type {
+  AssetId,
+  DashboardPayload,
+  EthDashboardPayload,
+  MarketPulse,
+  NewsCategory,
+  SolDashboardPayload,
+  SourceMeta,
+  StructureRead,
+  TimeframeRead,
+  Upgrade,
+} from "@/lib/types";
 
 const FILTERS = ["All", "Protocol & Upgrades", "ETFs & Institutions", "L2s & DeFi", "Risks"] as const;
 const MARKET_REFRESH_MS = 20_000;
@@ -19,7 +42,7 @@ function ethChangeFromUsd(
   if (!priorUsd) return null;
   const priorEth = priorUsd / ethUsd7dAgo;
   if (!priorEth) return null;
-  return (((tvl / ethUsd) - priorEth) / priorEth) * 100;
+  return ((tvl / ethUsd - priorEth) / priorEth) * 100;
 }
 
 function SourceBadge({ source }: { source: SourceMeta }) {
@@ -46,13 +69,7 @@ function Gauge({ value, max, label, tone }: { value: number; max: number; label:
     <div className="gauge">
       <svg viewBox="0 0 88 88" aria-hidden="true">
         <circle cx="44" cy="44" r={r} className="gauge-track" />
-        <circle
-          cx="44"
-          cy="44"
-          r={r}
-          className={`gauge-fill ${tone}`}
-          strokeDasharray={`${c * pct} ${c}`}
-        />
+        <circle cx="44" cy="44" r={r} className={`gauge-fill ${tone}`} strokeDasharray={`${c * pct} ${c}`} />
       </svg>
       <div>
         <strong>{label}</strong>
@@ -61,8 +78,110 @@ function Gauge({ value, max, label, tone }: { value: number; max: number; label:
   );
 }
 
+function formatLevel(value: number | null): string {
+  if (value === null || Number.isNaN(value)) return "—";
+  return formatUsd(value, 2);
+}
+
+function TimeframeCard({ read }: { read: TimeframeRead }) {
+  return (
+    <article className="tf-card">
+      <div className="tf-head">
+        <strong>{read.timeframe === "1D" ? "Daily" : "4H"}</strong>
+        <span>Closed {formatTime(read.closedAt)}</span>
+      </div>
+      <div className="stat-row tf-stats">
+        <article>
+          <span>Regime</span>
+          <strong>{read.regime}</strong>
+          <small>ADX {read.adx.toFixed(1)}</small>
+        </article>
+        <article>
+          <span>Bias</span>
+          <strong className={read.bias === "Bullish" ? "up" : read.bias === "Bearish" ? "down" : "flat"}>{read.bias}</strong>
+          <small>vs 200 EMA {formatLevel(read.ema200)}</small>
+        </article>
+        <article>
+          <span>ATR(14)</span>
+          <strong>{read.atrPct.toFixed(2)}%</strong>
+          <small>of price</small>
+        </article>
+      </div>
+      <div className="level-grid">
+        <div>
+          <span>Prior day high</span>
+          <strong>{formatLevel(read.levels.priorDayHigh)}</strong>
+        </div>
+        <div>
+          <span>Prior day low</span>
+          <strong>{formatLevel(read.levels.priorDayLow)}</strong>
+        </div>
+        <div>
+          <span>Prior week high</span>
+          <strong>{formatLevel(read.levels.priorWeekHigh)}</strong>
+        </div>
+        <div>
+          <span>Prior week low</span>
+          <strong>{formatLevel(read.levels.priorWeekLow)}</strong>
+        </div>
+        <div>
+          <span>AVWAP swing low</span>
+          <strong>{formatLevel(read.levels.avwapSwingLow)}</strong>
+        </div>
+        <div>
+          <span>AVWAP swing high</span>
+          <strong>{formatLevel(read.levels.avwapSwingHigh)}</strong>
+        </div>
+      </div>
+      <p className="note">
+        Setup A: <strong>{read.setupLabel}</strong>
+        {read.levels.lastSwingHigh !== null && read.levels.lastSwingLow !== null
+          ? ` · last swing ${formatLevel(read.levels.lastSwingLow)} / ${formatLevel(read.levels.lastSwingHigh)}`
+          : ""}
+      </p>
+    </article>
+  );
+}
+
+function StructureModule({
+  structure,
+  onRetry,
+}: {
+  structure: StructureRead;
+  onRetry: () => void;
+}) {
+  return (
+    <section className="card">
+      <div className="section-head">
+        <div>
+          <p className="eyebrow">Closed-candle map</p>
+          <h2>Structure Read</h2>
+        </div>
+        <div className="head-meta">
+          <ModuleStamp updatedAt={structure.updatedAt} />
+          <SourceBadge source={structure.source} />
+        </div>
+      </div>
+      {structure.source.state !== "live" && (
+        <>
+          <AsOf date={structure.updatedAt} />
+          <button className="retry" onClick={onRetry}>
+            Retry structure feed
+          </button>
+        </>
+      )}
+      <div className="split structure-split">
+        <TimeframeCard read={structure.daily} />
+        <TimeframeCard read={structure.h4} />
+      </div>
+      <p className="structure-foot">Structure read, not financial advice.</p>
+    </section>
+  );
+}
+
 export function Dashboard() {
-  const [data, setData] = useState<DashboardPayload | null>(null);
+  const [asset, setAsset] = useState<AssetId>("eth");
+  const [books, setBooks] = useState<Partial<Record<AssetId, DashboardPayload>>>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -70,18 +189,24 @@ export function Dashboard() {
   const [activeUpgrade, setActiveUpgrade] = useState("glamsterdam");
   const [l2Unit, setL2Unit] = useState<"usd" | "eth">("usd");
   const marketInFlight = useRef(false);
+  const assetRef = useRef<AssetId>("eth");
+  assetRef.current = asset;
 
-  const load = useCallback(async (force = false, silent = false) => {
+  const data = books[asset] ?? null;
+
+  const load = useCallback(async (nextAsset: AssetId, force = false, silent = false) => {
     if (!silent) setLoading(true);
     setError(null);
     try {
-      const response = await fetch(force ? "/api/dashboard?refresh=1" : "/api/dashboard", { cache: "no-store" });
+      const params = new URLSearchParams({ asset: nextAsset });
+      if (force) params.set("refresh", "1");
+      const response = await fetch(`/api/dashboard?${params.toString()}`, { cache: "no-store" });
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error || "Refresh failed");
       }
       const payload = (await response.json()) as DashboardPayload;
-      setData(payload);
+      setBooks((current) => ({ ...current, [payload.asset]: payload }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Refresh failed");
     } finally {
@@ -92,14 +217,19 @@ export function Dashboard() {
   const loadMarket = useCallback(async () => {
     if (marketInFlight.current) return;
     marketInFlight.current = true;
+    const nextAsset = assetRef.current;
     try {
-      const response = await fetch("/api/dashboard?market=1", { cache: "no-store" });
+      const response = await fetch(`/api/dashboard?market=1&asset=${nextAsset}`, { cache: "no-store" });
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error || "Market refresh failed");
       }
       const payload = (await response.json()) as { updatedAt: string; market: MarketPulse };
-      setData((current) => (current ? { ...current, updatedAt: payload.updatedAt, market: payload.market } : current));
+      setBooks((current) => {
+        const existing = current[nextAsset];
+        if (!existing) return current;
+        return { ...current, [nextAsset]: { ...existing, updatedAt: payload.updatedAt, market: payload.market } };
+      });
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Market refresh failed");
@@ -109,14 +239,14 @@ export function Dashboard() {
   }, []);
 
   useEffect(() => {
-    void load();
+    void load(asset);
     const marketTimer = window.setInterval(() => void loadMarket(), MARKET_REFRESH_MS);
-    const dashboardTimer = window.setInterval(() => void load(false, true), DASHBOARD_REFRESH_MS);
+    const dashboardTimer = window.setInterval(() => void load(assetRef.current, false, true), DASHBOARD_REFRESH_MS);
     return () => {
       window.clearInterval(marketTimer);
       window.clearInterval(dashboardTimer);
     };
-  }, [load, loadMarket]);
+  }, [asset, load, loadMarket]);
 
   const news = useMemo(() => {
     if (!data) return [];
@@ -124,7 +254,10 @@ export function Dashboard() {
     return data.news.items.filter((item) => item.categories.includes(filter as NewsCategory));
   }, [data, filter]);
 
-  const selectedUpgrade: Upgrade | undefined = data?.upgrades.find((item) => item.id === activeUpgrade) ?? data?.upgrades[0];
+  const ethData = data?.asset === "eth" ? data : null;
+  const solData = data?.asset === "sol" ? data : null;
+  const selectedUpgrade: Upgrade | undefined =
+    ethData?.upgrades.find((item) => item.id === activeUpgrade) ?? ethData?.upgrades[0];
 
   async function copyDigest() {
     if (!data) return;
@@ -134,24 +267,35 @@ export function Dashboard() {
   }
 
   const maxFlow = Math.max(1, ...(data?.etf.days.map((d) => Math.abs(d.net)) ?? [1]));
-  const ethUsd = data?.l2.ethUsd ?? data?.market.priceUsd ?? null;
+  const ethUsd = ethData?.l2.ethUsd ?? ethData?.market.priceUsd ?? null;
   const ethUsd7dAgo =
-    data?.l2.ethUsd7dAgo ??
-    (data && Number.isFinite(data.market.change7d) ? data.market.priceUsd / (1 + data.market.change7d / 100) : null);
+    ethData?.l2.ethUsd7dAgo ??
+    (ethData && Number.isFinite(ethData.market.change7d)
+      ? ethData.market.priceUsd / (1 + ethData.market.change7d / 100)
+      : null);
+  const symbol = asset === "sol" ? "SOL" : "ETH";
 
   return (
     <div className="shell">
       <header className="topbar">
         <div>
-          <p className="eyebrow">Ethereum intelligence</p>
-          <h1>ETH Radar</h1>
+          <p className="eyebrow">{asset === "sol" ? "Solana intelligence" : "Ethereum intelligence"}</p>
+          <h1>{asset === "sol" ? "SOL Radar" : "ETH Radar"}</h1>
+          <div className="coin-switch" role="group" aria-label="Coin switch">
+            <button type="button" className={asset === "eth" ? "active" : ""} onClick={() => setAsset("eth")}>
+              ETH
+            </button>
+            <button type="button" className={asset === "sol" ? "active" : ""} onClick={() => setAsset("sol")}>
+              SOL
+            </button>
+          </div>
         </div>
         <div className="top-actions">
           <div className="stamp">
             <span>Last updated</span>
             <strong>{data ? formatTime(data.updatedAt) : "Loading…"}</strong>
           </div>
-          <button className="refresh" onClick={() => void load(true)} disabled={loading}>
+          <button className="refresh" onClick={() => void load(asset, true)} disabled={loading}>
             {loading ? "Refreshing…" : "Refresh"}
           </button>
         </div>
@@ -160,11 +304,11 @@ export function Dashboard() {
       {error && (
         <div className="banner">
           <span>{error}. Showing the last successful view when available.</span>
-          <button onClick={() => void load(true)}>Retry</button>
+          <button onClick={() => void load(asset, true)}>Retry</button>
         </div>
       )}
 
-      {!data && loading && <div className="loading-card">Pulling live ETH signals…</div>}
+      {!data && loading && <div className="loading-card">Pulling live {symbol} signals…</div>}
 
       {data && (
         <>
@@ -180,14 +324,14 @@ export function Dashboard() {
             {data.market.source.state !== "live" && (
               <>
                 <AsOf date={data.market.updatedAt} />
-                <button className="retry" onClick={() => void load(true)}>
+                <button className="retry" onClick={() => void load(asset, true)}>
                   Retry market feed
                 </button>
               </>
             )}
             <div className="pulse-grid">
               <article>
-                <span>ETH / USD</span>
+                <span>{symbol} / USD</span>
                 <strong>{formatUsd(data.market.priceUsd)}</strong>
               </article>
               <article>
@@ -199,8 +343,8 @@ export function Dashboard() {
                 <strong className={clsChange(data.market.change7d)}>{formatPct(data.market.change7d)}</strong>
               </article>
               <article>
-                <span>ETH / BTC</span>
-                <strong>{data.market.ethBtc.toFixed(5)}</strong>
+                <span>{symbol} / BTC</span>
+                <strong>{data.market.btcRatio.toFixed(asset === "sol" ? 6 : 5)}</strong>
               </article>
               <article>
                 <span>Market cap</span>
@@ -212,6 +356,8 @@ export function Dashboard() {
               </article>
             </div>
           </section>
+
+          <StructureModule structure={data.structure} onRetry={() => void load(asset, true)} />
 
           <section className="card take">
             <div className="section-head">
@@ -250,7 +396,7 @@ export function Dashboard() {
               <div className="section-head">
                 <div>
                   <p className="eyebrow">U.S. spot products</p>
-                  <h2>Spot ETH ETF Flows</h2>
+                  <h2>Spot {symbol} ETF Flows</h2>
                 </div>
                 <div className="head-meta">
                   <ModuleStamp updatedAt={data.etf.updatedAt} />
@@ -258,7 +404,7 @@ export function Dashboard() {
                 </div>
               </div>
               {data.etf.source.state !== "live" && (
-                <button className="retry" onClick={() => void load(true)}>
+                <button className="retry" onClick={() => void load(asset, true)}>
                   Retry ETF feed
                 </button>
               )}
@@ -323,209 +469,249 @@ export function Dashboard() {
               </div>
             </section>
 
-            <section className="card">
-              <div className="section-head">
-                <div>
-                  <p className="eyebrow">Proof of stake</p>
-                  <h2>Staking & Supply Lockup</h2>
-                </div>
-                <div className="head-meta">
-                  <ModuleStamp updatedAt={data.staking.updatedAt} />
-                  <SourceBadge source={data.staking.source} />
-                </div>
-              </div>
-              <AsOf date={data.staking.asOf} />
-              {data.staking.source.state !== "live" && (
-                <button className="retry" onClick={() => void load(true)}>
-                  Retry staking feed
-                </button>
-              )}
-              <div className="gauge-row">
-                <Gauge value={data.staking.stakedPct} max={50} label={`${data.staking.stakedPct.toFixed(1)}% staked`} tone="good" />
-                <Gauge
-                  value={data.staking.exitQueueEth}
-                  max={Math.max(data.staking.exitQueueEth, data.staking.entryQueueEth, 1)}
-                  label={`Exit ${formatEth(data.staking.exitQueueEth)}`}
-                  tone="risk"
-                />
-                <Gauge
-                  value={Math.max(data.staking.netIssuance24h, 0)}
-                  max={Math.max(Math.abs(data.staking.netIssuance24h), 4000)}
-                  label={`Issuance ${formatEth(data.staking.netIssuance24h)}`}
-                  tone="neutral"
-                />
-              </div>
-              <div className="stat-row">
-                <article>
-                  <span>Total ETH staked</span>
-                  <strong>{formatEth(data.staking.stakedEth)}</strong>
-                </article>
-                <article>
-                  <span>Entry queue</span>
-                  <strong>{formatEth(data.staking.entryQueueEth)}</strong>
-                  <small>{data.staking.entryWaitDays.toFixed(1)}d wait</small>
-                </article>
-                <article>
-                  <span>Exit queue</span>
-                  <strong>{formatEth(data.staking.exitQueueEth)}</strong>
-                  <small>{data.staking.exitWaitDays.toFixed(1)}d wait</small>
-                </article>
-              </div>
-              <p className="note">
-                Queue trend: <strong>{data.staking.queueTrend.replace("-", " ")}</strong>
-                {data.staking.exitQueue7dAgo !== null && (
-                  <> · exit queue 7d ago {formatEth(data.staking.exitQueue7dAgo)}</>
-                )}
-                . 24h burn {formatEth(data.staking.burn24h)}; supply change {formatEth(data.staking.issuance24h)}.
-              </p>
-            </section>
+            {ethData ? <EthStakingCard data={ethData} onRetry={() => void load("eth", true)} /> : null}
+            {solData ? <SolStakingCard data={solData} onRetry={() => void load("sol", true)} /> : null}
           </div>
 
-          <section className="card">
-            <div className="section-head">
-              <div>
-                <p className="eyebrow">Protocol path</p>
-                <h2>Upgrade Roadmap</h2>
-              </div>
-              <ModuleStamp updatedAt={data.updatedAt} />
-            </div>
-            <AsOf date={data.updatedAt} />
-            <div className="timeline" role="tablist" aria-label="Ethereum upgrades">
-              {data.upgrades.map((upgrade) => (
-                <button
-                  key={upgrade.id}
-                  role="tab"
-                  aria-selected={selectedUpgrade?.id === upgrade.id}
-                  className={selectedUpgrade?.id === upgrade.id ? "active" : ""}
-                  onClick={() => setActiveUpgrade(upgrade.id)}
-                >
-                  <span className={`status status-${upgrade.status.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}`}>{upgrade.status}</span>
-                  <strong>{upgrade.name}</strong>
-                  <small>{upgrade.window}</small>
-                </button>
-              ))}
-            </div>
-            {selectedUpgrade && (
-              <div className="upgrade-detail">
-                <p>{selectedUpgrade.summary}</p>
-                <div className="eip-row">
-                  {selectedUpgrade.eips.map((eip) => (
-                    <span key={eip}>{eip}</span>
+          {ethData && (
+            <>
+              <section className="card">
+                <div className="section-head">
+                  <div>
+                    <p className="eyebrow">Protocol path</p>
+                    <h2>Upgrade Roadmap</h2>
+                  </div>
+                  <ModuleStamp updatedAt={ethData.updatedAt} />
+                </div>
+                <AsOf date={ethData.updatedAt} />
+                <div className="timeline" role="tablist" aria-label="Ethereum upgrades">
+                  {ethData.upgrades.map((upgrade) => (
+                    <button
+                      key={upgrade.id}
+                      role="tab"
+                      aria-selected={selectedUpgrade?.id === upgrade.id}
+                      className={selectedUpgrade?.id === upgrade.id ? "active" : ""}
+                      onClick={() => setActiveUpgrade(upgrade.id)}
+                    >
+                      <span className={`status status-${upgrade.status.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}`}>
+                        {upgrade.status}
+                      </span>
+                      <strong>{upgrade.name}</strong>
+                      <small>{upgrade.window}</small>
+                    </button>
                   ))}
                 </div>
-                <p className="bullish">
-                  <strong>Why it is bullish for ETH. </strong>
-                  {selectedUpgrade.bullish}
-                </p>
-                <a href={selectedUpgrade.href} target="_blank" rel="noopener noreferrer">
-                  Open source brief
-                </a>
-              </div>
-            )}
-          </section>
+                {selectedUpgrade && (
+                  <div className="upgrade-detail">
+                    <p>{selectedUpgrade.summary}</p>
+                    <div className="eip-row">
+                      {selectedUpgrade.eips.map((eip) => (
+                        <span key={eip}>{eip}</span>
+                      ))}
+                    </div>
+                    <p className="bullish">
+                      <strong>Why it is bullish for ETH. </strong>
+                      {selectedUpgrade.bullish}
+                    </p>
+                    <a href={selectedUpgrade.href} target="_blank" rel="noopener noreferrer">
+                      Open source brief
+                    </a>
+                  </div>
+                )}
+              </section>
 
-          <section className="card">
-            <div className="section-head">
-              <div>
-                <p className="eyebrow">Execution demand</p>
-                <h2>Layer-2 & Tokenization</h2>
-              </div>
-              <div className="head-meta">
-                <ModuleStamp updatedAt={data.l2.updatedAt} />
-                <SourceBadge source={data.l2.source} />
-              </div>
-            </div>
-            {data.l2.source.state !== "live" && <AsOf date={data.l2.updatedAt} />}
-            {data.l2.source.state !== "live" && (
-                <button className="retry" onClick={() => void load(true)}>
-                Retry L2 feed
-              </button>
-            )}
-            <div className="unit-toggle" role="group" aria-label="L2 TVL unit">
-              <button type="button" className={l2Unit === "usd" ? "active" : ""} onClick={() => setL2Unit("usd")}>
-                USD
-              </button>
-              <button type="button" className={l2Unit === "eth" ? "active" : ""} onClick={() => setL2Unit("eth")}>
-                ETH
-              </button>
-            </div>
-            <p className="note">
-              {l2Unit === "usd"
-                ? "USD TVL moves with both deposits and the ETH price."
-                : "ETH TVL divides DefiLlama USD TVL by the ETH price, so a price move alone does not look like an inflow."}
-              {ethUsd ? ` ETH price used: ${formatUsd(ethUsd)}.` : " ETH price unavailable, so ETH figures are blank."}
-            </p>
-            <div className="table-wrap">
-              <table className="l2-table">
-                <thead>
-                  <tr>
-                    <th>Network</th>
-                    <th>TVL</th>
-                    <th>7d</th>
-                    <th>Share</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.l2.rows.map((row) => {
-                    const tvlEth = row.tvlEth ?? (ethUsd ? row.tvl / ethUsd : null);
-                    const change =
-                      l2Unit === "usd"
-                        ? row.change7d
-                        : (row.change7dEth ?? ethChangeFromUsd(row.tvl, row.change7d, ethUsd, ethUsd7dAgo));
-                    return (
-                      <tr key={row.name}>
-                        <td>{row.name}</td>
-                        <td>{l2Unit === "usd" ? formatCompactUsd(row.tvl) : formatTvlEth(tvlEth)}</td>
-                        <td className={clsChange(change ?? 0)}>{change === null ? "—" : formatPct(change)}</td>
-                        <td>
-                          <div className="share">
-                            <span className="share-track" aria-hidden="true">
-                              <i style={{ width: `${Math.max(6, row.share)}%` }} />
-                            </span>
-                            <span>{row.share.toFixed(1)}%</span>
-                          </div>
-                        </td>
+              <section className="card">
+                <div className="section-head">
+                  <div>
+                    <p className="eyebrow">Execution demand</p>
+                    <h2>Layer-2 & Tokenization</h2>
+                  </div>
+                  <div className="head-meta">
+                    <ModuleStamp updatedAt={ethData.l2.updatedAt} />
+                    <SourceBadge source={ethData.l2.source} />
+                  </div>
+                </div>
+                {ethData.l2.source.state !== "live" && <AsOf date={ethData.l2.updatedAt} />}
+                {ethData.l2.source.state !== "live" && (
+                  <button className="retry" onClick={() => void load("eth", true)}>
+                    Retry L2 feed
+                  </button>
+                )}
+                <div className="unit-toggle" role="group" aria-label="L2 TVL unit">
+                  <button type="button" className={l2Unit === "usd" ? "active" : ""} onClick={() => setL2Unit("usd")}>
+                    USD
+                  </button>
+                  <button type="button" className={l2Unit === "eth" ? "active" : ""} onClick={() => setL2Unit("eth")}>
+                    ETH
+                  </button>
+                </div>
+                <p className="note">
+                  {l2Unit === "usd"
+                    ? "USD TVL moves with both deposits and the ETH price."
+                    : "ETH TVL divides DefiLlama USD TVL by the ETH price, so a price move alone does not look like an inflow."}
+                  {ethUsd ? ` ETH price used: ${formatUsd(ethUsd)}.` : " ETH price unavailable, so ETH figures are blank."}
+                </p>
+                <div className="table-wrap">
+                  <table className="l2-table">
+                    <thead>
+                      <tr>
+                        <th>Network</th>
+                        <th>TVL</th>
+                        <th>7d</th>
+                        <th>Share</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <div className="rwa">
-              <strong>RWA / tokenization momentum</strong>
-              <p>
-                Ethereum RWA TVL is{" "}
-                {l2Unit === "usd"
-                  ? formatCompactUsd(data.l2.rwa.tvl)
-                  : formatTvlEth(ethUsd ? data.l2.rwa.tvl / ethUsd : null)}
-                . {data.l2.rwa.changeHint} Leaders:{" "}
-                {data.l2.rwa.leaders
-                  .map((item) =>
-                    l2Unit === "usd"
-                      ? `${item.name} (${formatCompactUsd(item.tvl)})`
-                      : `${item.name} (${formatTvlEth(ethUsd ? item.tvl / ethUsd : null)})`,
-                  )
-                  .join(" · ")}
-                .
-              </p>
-            </div>
-          </section>
+                    </thead>
+                    <tbody>
+                      {ethData.l2.rows.map((row) => {
+                        const tvlEth = row.tvlEth ?? (ethUsd ? row.tvl / ethUsd : null);
+                        const change =
+                          l2Unit === "usd"
+                            ? row.change7d
+                            : (row.change7dEth ?? ethChangeFromUsd(row.tvl, row.change7d, ethUsd, ethUsd7dAgo));
+                        return (
+                          <tr key={row.name}>
+                            <td>{row.name}</td>
+                            <td>{l2Unit === "usd" ? formatCompactUsd(row.tvl) : formatTvlEth(tvlEth)}</td>
+                            <td className={clsChange(change ?? 0)}>{change === null ? "—" : formatPct(change)}</td>
+                            <td>
+                              <div className="share">
+                                <span className="share-track" aria-hidden="true">
+                                  <i style={{ width: `${Math.max(6, row.share)}%` }} />
+                                </span>
+                                <span>{row.share.toFixed(1)}%</span>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="rwa">
+                  <strong>RWA / tokenization momentum</strong>
+                  <p>
+                    Ethereum RWA TVL is{" "}
+                    {l2Unit === "usd"
+                      ? formatCompactUsd(ethData.l2.rwa.tvl)
+                      : formatTvlEth(ethUsd ? ethData.l2.rwa.tvl / ethUsd : null)}
+                    . {ethData.l2.rwa.changeHint} Leaders:{" "}
+                    {ethData.l2.rwa.leaders
+                      .map((item) =>
+                        l2Unit === "usd"
+                          ? `${item.name} (${formatCompactUsd(item.tvl)})`
+                          : `${item.name} (${formatTvlEth(ethUsd ? item.tvl / ethUsd : null)})`,
+                      )
+                      .join(" · ")}
+                    .
+                  </p>
+                </div>
+              </section>
+            </>
+          )}
+
+          {solData && (
+            <>
+              <section className="card">
+                <div className="section-head">
+                  <div>
+                    <p className="eyebrow">Cluster health</p>
+                    <h2>Network Health</h2>
+                  </div>
+                  <div className="head-meta">
+                    <ModuleStamp updatedAt={solData.network.updatedAt} />
+                    <SourceBadge source={solData.network.source} />
+                  </div>
+                </div>
+                {solData.network.source.state !== "live" && (
+                  <>
+                    <AsOf date={solData.network.updatedAt} />
+                    <button className="retry" onClick={() => void load("sol", true)}>
+                      Retry network feed
+                    </button>
+                  </>
+                )}
+                <div className="stat-row">
+                  <article>
+                    <span>TPS</span>
+                    <strong>{formatTps(solData.network.tps)}</strong>
+                    <small>non-vote {formatTps(solData.network.nonVoteTps)}</small>
+                  </article>
+                  <article>
+                    <span>Fees</span>
+                    <strong>{solData.network.baseFeeLamports.toLocaleString("en-US")} lamports</strong>
+                    <small>median priority {solData.network.medianPriorityFee.toLocaleString("en-US")} µ-lamports</small>
+                  </article>
+                  <article>
+                    <span>Uptime</span>
+                    <strong>{solData.network.health === "ok" ? "Healthy" : solData.network.health}</strong>
+                    <small>{solData.network.clusterStatus}</small>
+                  </article>
+                </div>
+                <p className="note">
+                  Slot time {solData.network.slotTimeMs.toFixed(0)} ms from {solData.network.sampleCount} official RPC
+                  performance samples.
+                </p>
+              </section>
+
+              <section className="card">
+                <div className="section-head">
+                  <div>
+                    <p className="eyebrow">On-chain demand</p>
+                    <h2>TVL & DEX Volume</h2>
+                  </div>
+                  <div className="head-meta">
+                    <ModuleStamp updatedAt={solData.defi.updatedAt} />
+                    <SourceBadge source={solData.defi.source} />
+                  </div>
+                </div>
+                {solData.defi.source.state !== "live" && (
+                  <>
+                    <AsOf date={solData.defi.updatedAt} />
+                    <button className="retry" onClick={() => void load("sol", true)}>
+                      Retry DeFi feed
+                    </button>
+                  </>
+                )}
+                <div className="stat-row">
+                  <article>
+                    <span>Solana TVL</span>
+                    <strong>{formatCompactUsd(solData.defi.tvl)}</strong>
+                    <small className={clsChange(solData.defi.tvlChange7d ?? 0)}>
+                      {solData.defi.tvlChange7d === null ? "7d n/a" : `${formatPct(solData.defi.tvlChange7d)} 7d`}
+                    </small>
+                  </article>
+                  <article>
+                    <span>DEX volume 24h</span>
+                    <strong>{formatCompactUsd(solData.defi.dexVolume24h)}</strong>
+                    <small className={clsChange(solData.defi.dexChange1d ?? 0)}>
+                      {solData.defi.dexChange1d === null ? "1d n/a" : `${formatPct(solData.defi.dexChange1d)} 1d`}
+                    </small>
+                  </article>
+                  <article>
+                    <span>DEX volume 7d</span>
+                    <strong>{formatCompactUsd(solData.defi.dexVolume7d)}</strong>
+                  </article>
+                </div>
+              </section>
+            </>
+          )}
 
           <section className="card">
             <div className="section-head">
               <div>
                 <p className="eyebrow">Curated tape</p>
-                <h2>ETH News & Voices</h2>
+                <h2>{symbol} News & Voices</h2>
               </div>
               <div className="head-meta">
                 <ModuleStamp updatedAt={data.news.updatedAt} />
                 <SourceBadge source={data.news.source} />
               </div>
             </div>
+            {data.news.source.state !== "live" && <AsOf date={data.news.updatedAt} />}
             {data.news.failedSources.length > 0 && (
               <div className="banner slim">
                 <span>Some feeds missed: {data.news.failedSources.join(", ")}.</span>
-                <button onClick={() => void load(true)}>Retry</button>
+                <button onClick={() => void load(asset, true)}>Retry</button>
               </div>
             )}
             <div className="pills">
@@ -546,16 +732,128 @@ export function Dashboard() {
                 <a key={item.id} className="news-item" href={item.href} target="_blank" rel="noopener noreferrer">
                   <span className="src">{item.source}</span>
                   <strong>{item.headline}</strong>
+                  <small>{item.takeaway}</small>
+                  <small>{formatTime(item.publishedAt)}</small>
                 </a>
               ))}
             </div>
           </section>
 
           <footer className="site-footer">
-            Data: CoinGecko, DefiLlama, Farside, validatorqueue.com, ultrasound.money. News links go to original publishers.
+            {asset === "sol"
+              ? "Data: CoinGecko, DefiLlama, CryptoDataAPI / Farside, Solana RPC, status.solana.com, Kraken. News links go to original publishers."
+              : "Data: CoinGecko, DefiLlama, Farside, validatorqueue.com, ultrasound.money, Kraken. News links go to original publishers."}
           </footer>
         </>
       )}
     </div>
+  );
+}
+
+function EthStakingCard({ data, onRetry }: { data: EthDashboardPayload; onRetry: () => void }) {
+  return (
+    <section className="card">
+      <div className="section-head">
+        <div>
+          <p className="eyebrow">Proof of stake</p>
+          <h2>Staking & Supply Lockup</h2>
+        </div>
+        <div className="head-meta">
+          <ModuleStamp updatedAt={data.staking.updatedAt} />
+          <SourceBadge source={data.staking.source} />
+        </div>
+      </div>
+      <AsOf date={data.staking.asOf} />
+      {data.staking.source.state !== "live" && (
+        <button className="retry" onClick={onRetry}>
+          Retry staking feed
+        </button>
+      )}
+      <div className="gauge-row">
+        <Gauge value={data.staking.stakedPct} max={50} label={`${data.staking.stakedPct.toFixed(1)}% staked`} tone="good" />
+        <Gauge
+          value={data.staking.exitQueueEth}
+          max={Math.max(data.staking.exitQueueEth, data.staking.entryQueueEth, 1)}
+          label={`Exit ${formatEth(data.staking.exitQueueEth)}`}
+          tone="risk"
+        />
+        <Gauge
+          value={Math.max(data.staking.netIssuance24h, 0)}
+          max={Math.max(Math.abs(data.staking.netIssuance24h), 4000)}
+          label={`Issuance ${formatEth(data.staking.netIssuance24h)}`}
+          tone="neutral"
+        />
+      </div>
+      <div className="stat-row">
+        <article>
+          <span>Total ETH staked</span>
+          <strong>{formatEth(data.staking.stakedEth)}</strong>
+        </article>
+        <article>
+          <span>Entry queue</span>
+          <strong>{formatEth(data.staking.entryQueueEth)}</strong>
+          <small>{data.staking.entryWaitDays.toFixed(1)}d wait</small>
+        </article>
+        <article>
+          <span>Exit queue</span>
+          <strong>{formatEth(data.staking.exitQueueEth)}</strong>
+          <small>{data.staking.exitWaitDays.toFixed(1)}d wait</small>
+        </article>
+      </div>
+      <p className="note">
+        Queue trend: <strong>{data.staking.queueTrend.replace("-", " ")}</strong>
+        {data.staking.exitQueue7dAgo !== null && <> · exit queue 7d ago {formatEth(data.staking.exitQueue7dAgo)}</>}. 24h
+        burn {formatEth(data.staking.burn24h)}; supply change {formatEth(data.staking.issuance24h)}.
+      </p>
+    </section>
+  );
+}
+
+function SolStakingCard({ data, onRetry }: { data: SolDashboardPayload; onRetry: () => void }) {
+  return (
+    <section className="card">
+      <div className="section-head">
+        <div>
+          <p className="eyebrow">Proof of stake</p>
+          <h2>Staking & Yield</h2>
+        </div>
+        <div className="head-meta">
+          <ModuleStamp updatedAt={data.staking.updatedAt} />
+          <SourceBadge source={data.staking.source} />
+        </div>
+      </div>
+      {data.staking.source.state !== "live" && (
+        <>
+          <AsOf date={data.staking.updatedAt} />
+          <button className="retry" onClick={onRetry}>
+            Retry staking feed
+          </button>
+        </>
+      )}
+      <div className="gauge-row">
+        <Gauge value={data.staking.stakedPct} max={80} label={`${data.staking.stakedPct.toFixed(1)}% staked`} tone="good" />
+        <Gauge value={data.staking.aprPct} max={10} label={`APR ${data.staking.aprPct.toFixed(2)}%`} tone="neutral" />
+        <Gauge value={data.staking.apyPct} max={10} label={`APY ${data.staking.apyPct.toFixed(2)}%`} tone="good" />
+      </div>
+      <div className="stat-row">
+        <article>
+          <span>Total SOL staked</span>
+          <strong>{formatSol(data.staking.stakedSol)}</strong>
+        </article>
+        <article>
+          <span>Inflation</span>
+          <strong>{data.staking.inflationPct.toFixed(2)}%</strong>
+          <small>epoch {data.staking.epoch}</small>
+        </article>
+        <article>
+          <span>Active validators</span>
+          <strong>{data.staking.validatorCount.toLocaleString("en-US")}</strong>
+        </article>
+      </div>
+      <p className="note">
+        Yield is derived from official RPC inflation and activated stake. Commission is not deducted, so this is a gross
+        network print.
+      </p>
+    </section>
   );
 }

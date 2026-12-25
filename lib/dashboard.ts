@@ -1,3 +1,5 @@
+import { cached, cachedMeta, clearCache, live, parseJson, stale, store } from "./cache";
+import { loadStructure } from "./candles";
 import {
   FALLBACK_ETF,
   FALLBACK_L2,
@@ -9,8 +11,11 @@ import {
   UPGRADES,
 } from "./fallback";
 import { fetchAllowed, safeExternalUrl, stripTags } from "./safe-fetch";
+import { loadSolDashboard, loadSolMarketPulse } from "./solana";
 import type {
+  AssetId,
   DashboardPayload,
+  EthDashboardPayload,
   EtfDay,
   EtfFlows,
   EtfIssuerRow,
@@ -19,7 +24,6 @@ import type {
   NewsCategory,
   NewsFeed,
   NewsItem,
-  SourceMeta,
   StakingSnapshot,
   TakeItem,
   TodaysTake,
@@ -57,40 +61,8 @@ const NEWS_FEEDS: { source: string; url: string }[] = [
   { source: "Vitalik Buterin", url: "https://vitalik.eth.limo/feed.xml" },
 ];
 
-type CacheBox<T> = { at: number; value: T };
-const cache = new Map<string, CacheBox<unknown>>();
-
 /** CoinGecko keyless access is about 5–15 calls/min; 20s keeps the pulse inside that budget. */
 const MARKET_TTL_MS = 20_000;
-
-function cached<T>(key: string, ttlMs: number): T | null {
-  const hit = cache.get(key) as CacheBox<T> | undefined;
-  if (!hit) return null;
-  if (Date.now() - hit.at > ttlMs) return null;
-  return hit.value;
-}
-
-function store<T>(key: string, value: T): T {
-  cache.set(key, { at: Date.now(), value });
-  return value;
-}
-
-function stale<T>(key: string): T | null {
-  const hit = cache.get(key) as CacheBox<T> | undefined;
-  return hit ? hit.value : null;
-}
-
-function live(label: string, detail?: string): SourceMeta {
-  return { state: "live", label, detail };
-}
-
-function cachedMeta(label: string, detail?: string): SourceMeta {
-  return { state: "cached", label, detail };
-}
-
-function parseJson<T>(text: string): T {
-  return JSON.parse(text) as T;
-}
 
 function monthStamp(date: Date): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -130,10 +102,11 @@ export async function loadMarket(): Promise<MarketPulse> {
     if (!eth || !btc || !btc.current_price) throw new Error("CoinGecko market rows missing");
     // ETH/BTC is ETH USD divided by BTC USD from the same CoinGecko markets print.
     const pulse: MarketPulse = {
+      asset: "eth",
       priceUsd: eth.current_price,
       change24h: eth.price_change_percentage_24h_in_currency,
       change7d: eth.price_change_percentage_7d_in_currency,
-      ethBtc: eth.current_price / btc.current_price,
+      btcRatio: eth.current_price / btc.current_price,
       marketCap: eth.market_cap,
       volume24h: eth.total_volume,
       updatedAt: eth.last_updated,
@@ -152,7 +125,8 @@ export async function loadMarket(): Promise<MarketPulse> {
   }
 }
 
-export async function loadMarketPulse(): Promise<{ updatedAt: string; market: MarketPulse }> {
+export async function loadMarketPulse(asset: AssetId = "eth"): Promise<{ updatedAt: string; market: MarketPulse }> {
+  if (asset === "sol") return loadSolMarketPulse();
   const market = await loadMarket();
   return { updatedAt: new Date().toISOString(), market };
 }
@@ -596,18 +570,21 @@ function pickTake(market: MarketPulse, etf: EtfFlows, staking: StakingSnapshot, 
   };
 }
 
-export async function loadDashboard(force = false): Promise<DashboardPayload> {
-  if (force) cache.clear();
+export async function loadEthDashboard(force = false): Promise<EthDashboardPayload> {
+  if (force) clearCache();
   const market = await loadMarket();
-  const [etf, staking, l2, news] = await Promise.all([
+  const [structure, etf, staking, l2, news] = await Promise.all([
+    loadStructure("eth"),
     loadEtf(),
     loadStaking(),
     loadL2(market),
     loadNews(),
   ]);
   return {
+    asset: "eth",
     updatedAt: new Date().toISOString(),
     market,
+    structure,
     take: pickTake(market, etf, staking, l2, news),
     etf,
     staking,
@@ -615,4 +592,12 @@ export async function loadDashboard(force = false): Promise<DashboardPayload> {
     l2,
     news,
   };
+}
+
+export async function loadDashboard(force = false, asset: AssetId = "eth"): Promise<DashboardPayload> {
+  if (asset === "sol") {
+    if (force) clearCache();
+    return loadSolDashboard(force);
+  }
+  return loadEthDashboard(force);
 }
