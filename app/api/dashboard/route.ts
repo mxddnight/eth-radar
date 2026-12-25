@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadDashboard } from "@/lib/dashboard";
+import { loadDashboard, loadMarketPulse } from "@/lib/dashboard";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -30,7 +30,8 @@ export async function GET(request: NextRequest) {
   }
   try {
     const force = request.nextUrl.searchParams.get("refresh") === "1";
-    const payload = await loadDashboard(force);
+    const marketOnly = request.nextUrl.searchParams.get("market") === "1";
+    const payload = marketOnly ? await loadMarketPulse() : await loadDashboard(force);
     return NextResponse.json(payload, {
       headers: { "Cache-Control": "no-store" },
     });

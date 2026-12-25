@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clsChange, formatAsOf, formatCompactUsd, formatEth, formatMillions, formatPct, formatTime, formatTvlEth, formatUsd } from "@/lib/format";
-import type { DashboardPayload, NewsCategory, SourceMeta, Upgrade } from "@/lib/types";
+import type { DashboardPayload, MarketPulse, NewsCategory, SourceMeta, Upgrade } from "@/lib/types";
 
 const FILTERS = ["All", "Protocol & Upgrades", "ETFs & Institutions", "L2s & DeFi", "Risks"] as const;
+const MARKET_REFRESH_MS = 20_000;
+const DASHBOARD_REFRESH_MS = 60_000;
 
 function ethChangeFromUsd(
   tvl: number,
@@ -67,9 +69,10 @@ export function Dashboard() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("All");
   const [activeUpgrade, setActiveUpgrade] = useState("glamsterdam");
   const [l2Unit, setL2Unit] = useState<"usd" | "eth">("usd");
+  const marketInFlight = useRef(false);
 
-  const load = useCallback(async (force = false) => {
-    setLoading(true);
+  const load = useCallback(async (force = false, silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const response = await fetch(force ? "/api/dashboard?refresh=1" : "/api/dashboard", { cache: "no-store" });
@@ -82,15 +85,38 @@ export function Dashboard() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Refresh failed");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  const loadMarket = useCallback(async () => {
+    if (marketInFlight.current) return;
+    marketInFlight.current = true;
+    try {
+      const response = await fetch("/api/dashboard?market=1", { cache: "no-store" });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || "Market refresh failed");
+      }
+      const payload = (await response.json()) as { updatedAt: string; market: MarketPulse };
+      setData((current) => (current ? { ...current, updatedAt: payload.updatedAt, market: payload.market } : current));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Market refresh failed");
+    } finally {
+      marketInFlight.current = false;
     }
   }, []);
 
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 60_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+    const marketTimer = window.setInterval(() => void loadMarket(), MARKET_REFRESH_MS);
+    const dashboardTimer = window.setInterval(() => void load(false, true), DASHBOARD_REFRESH_MS);
+    return () => {
+      window.clearInterval(marketTimer);
+      window.clearInterval(dashboardTimer);
+    };
+  }, [load, loadMarket]);
 
   const news = useMemo(() => {
     if (!data) return [];
@@ -146,6 +172,7 @@ export function Dashboard() {
             <div className="pulse-head">
               <h2>Live Market Pulse</h2>
               <div className="head-meta">
+                <span className="module-stamp">Updates every 20s</span>
                 <ModuleStamp updatedAt={data.market.updatedAt} />
                 <SourceBadge source={data.market.source} />
               </div>

@@ -60,6 +60,9 @@ const NEWS_FEEDS: { source: string; url: string }[] = [
 type CacheBox<T> = { at: number; value: T };
 const cache = new Map<string, CacheBox<unknown>>();
 
+/** CoinGecko keyless access is about 5–15 calls/min; 20s keeps the pulse inside that budget. */
+const MARKET_TTL_MS = 20_000;
+
 function cached<T>(key: string, ttlMs: number): T | null {
   const hit = cache.get(key) as CacheBox<T> | undefined;
   if (!hit) return null;
@@ -104,9 +107,9 @@ function parseFlowNumber(raw: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-async function loadMarket(): Promise<MarketPulse> {
-  const fresh = cached<MarketPulse>("market", 45_000);
-  if (fresh) return { ...fresh, source: fresh.source.state === "live" ? cachedMeta("CoinGecko cache") : fresh.source };
+export async function loadMarket(): Promise<MarketPulse> {
+  const fresh = cached<MarketPulse>("market", MARKET_TTL_MS);
+  if (fresh) return fresh;
   try {
     const text = await fetchAllowed(
       "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=ethereum,bitcoin&price_change_percentage=24h,7d",
@@ -139,9 +142,19 @@ async function loadMarket(): Promise<MarketPulse> {
     return store("market", pulse);
   } catch {
     const old = stale<MarketPulse>("market");
-    if (old) return { ...old, source: cachedMeta("CoinGecko cache", "Live refresh failed; showing last good print.") };
+    if (old) {
+      return {
+        ...old,
+        source: cachedMeta("CoinGecko cache", "Live refresh failed; showing last good print."),
+      };
+    }
     return FALLBACK_MARKET;
   }
+}
+
+export async function loadMarketPulse(): Promise<{ updatedAt: string; market: MarketPulse }> {
+  const market = await loadMarket();
+  return { updatedAt: new Date().toISOString(), market };
 }
 
 function parseEtfMonth(html: string): EtfDay[] {
