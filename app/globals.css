@@ -98,6 +98,19 @@ button:disabled { opacity: 0.6; cursor: wait; }
   gap: 12px;
 }
 .pulse-grid { grid-template-columns: repeat(6, 1fr); margin-top: 16px; }
+.pulse-grid.gold-pulse { grid-template-columns: repeat(5, 1fr); }
+.delayed-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(224, 177, 90, 0.45);
+  color: var(--amber);
+  font-style: normal;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
 .pulse-grid article, .stat-row article, .catalyst, .risk, .news-item, .upgrade-detail, .rwa {
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--line);
@@ -208,7 +221,7 @@ td small { display: block; color: var(--muted); margin-top: 4px; }
 }
 .share span:last-child { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
 .share i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--indigo), var(--emerald)); }
-.unit-toggle, .coin-switch { display: flex; gap: 8px; margin-top: 14px; }
+.unit-toggle, .coin-switch { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .unit-toggle button.active, .coin-switch button.active { background: rgba(139, 124, 255, 0.22); border-color: rgba(139, 124, 255, 0.55); }
 .coin-switch { margin-top: 16px; }
 .structure-split { margin-top: 16px; }
@@ -264,14 +277,14 @@ td small { display: block; color: var(--muted); margin-top: 4px; }
 .empty { padding: 18px; color: var(--muted); }
 
 @media (max-width: 980px) {
-  .pulse-grid, .take-grid, .split, .timeline, .stat-row, .tf-stats { grid-template-columns: 1fr 1fr; }
+  .pulse-grid, .pulse-grid.gold-pulse, .take-grid, .split, .timeline, .stat-row, .tf-stats { grid-template-columns: 1fr 1fr; }
   .topbar, .section-head, .pulse-head { flex-direction: column; align-items: flex-start; }
   .head-meta { align-items: flex-start; }
   .stamp { text-align: left; }
 }
 @media (max-width: 640px) {
   .shell { width: min(100% - 20px, 1180px); padding-top: 18px; }
-  .pulse-grid, .stat-row, .tf-stats, .level-grid { grid-template-columns: 1fr 1fr; }
+  .pulse-grid, .pulse-grid.gold-pulse, .stat-row, .tf-stats, .level-grid { grid-template-columns: 1fr 1fr; }
   .take-grid, .split, .timeline, .gauge-row, .structure-split { grid-template-columns: 1fr; }
   .gauge-row { flex-direction: column; align-items: flex-start; }
   h1 { font-size: 34px; }

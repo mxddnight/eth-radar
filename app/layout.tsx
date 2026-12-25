@@ -16,7 +16,7 @@ const display = Syne({
 
 export const metadata: Metadata = {
   title: "ETH Radar",
-  description: "A dark-mode Ethereum and Solana intelligence dashboard for live market, structure, ETF, staking, and network signals.",
+  description: "A dark-mode Ethereum, Solana, and gold intelligence dashboard for live market, structure, ETF, staking, and macro signals.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

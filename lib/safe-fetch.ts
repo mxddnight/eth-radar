@@ -18,6 +18,14 @@ const ALLOWED_HOSTS = new Set([
   "status.solana.com",
   "www.solanafloor.com",
   "solanafloor.com",
+  "fsapi.gold.org",
+  "www.gold.org",
+  "alfred.stlouisfed.org",
+  "api.stlouisfed.org",
+  "fred.stlouisfed.org",
+  "home.treasury.gov",
+  "www.treasury.gov",
+  "treasury.gov",
 ]);
 
 const MAX_BYTES = 2_500_000;
@@ -57,7 +65,11 @@ export async function fetchAllowed(
         (parsed.hostname === "decrypt.co" && (finalHost === "decrypt.co" || finalHost === "www.decrypt.co")) ||
         (parsed.hostname === "www.theblock.co" && finalHost === "www.theblock.co") ||
         ((parsed.hostname === "www.solanafloor.com" || parsed.hostname === "solanafloor.com") &&
-          (finalHost === "solanafloor.com" || finalHost === "www.solanafloor.com"));
+          (finalHost === "solanafloor.com" || finalHost === "www.solanafloor.com")) ||
+        ((parsed.hostname === "home.treasury.gov" || parsed.hostname === "www.treasury.gov") &&
+          (finalHost === "home.treasury.gov" || finalHost === "www.treasury.gov" || finalHost === "treasury.gov")) ||
+        ((parsed.hostname === "alfred.stlouisfed.org" || parsed.hostname === "fred.stlouisfed.org") &&
+          (finalHost === "alfred.stlouisfed.org" || finalHost === "fred.stlouisfed.org"));
       if (!redirectOk && !ALLOWED_HOSTS.has(finalHost)) {
         throw new Error("Redirect left the allowlist");
       }
