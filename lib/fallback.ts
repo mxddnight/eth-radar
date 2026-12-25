@@ -126,14 +126,34 @@ export const UPGRADES: Upgrade[] = [
   },
 ];
 
+const FALLBACK_ETH_USD = 1560.52;
+const FALLBACK_ETH_USD_7D = FALLBACK_ETH_USD / 1.0608;
+
+function fallbackL2Row(name: string, tvl: number, change7d: number, share: number) {
+  const tvlEth = tvl / FALLBACK_ETH_USD;
+  const priorUsd = tvl / (1 + change7d / 100);
+  const priorEth = priorUsd / FALLBACK_ETH_USD_7D;
+  return {
+    name,
+    tvl,
+    tvlEth,
+    change7d,
+    change7dEth: ((tvlEth - priorEth) / priorEth) * 100,
+    share,
+  };
+}
+
 export const FALLBACK_L2: L2Scoreboard = {
   totalTvl: 6_650_000_000,
+  totalTvlEth: 6_650_000_000 / FALLBACK_ETH_USD,
+  ethUsd: FALLBACK_ETH_USD,
+  ethUsd7dAgo: FALLBACK_ETH_USD_7D,
   updatedAt: "2026-12-25T00:00:00.000Z",
   rows: [
-    { name: "Base", tvl: 4_166_428_362, change7d: 12.16, share: 62.7 },
-    { name: "Arbitrum", tvl: 1_097_886_185, change7d: 6.89, share: 16.5 },
-    { name: "Robinhood Chain", tvl: 997_060_614, change7d: 5.78, share: 15.0 },
-    { name: "Optimism", tvl: 389_499_163, change7d: 9.79, share: 5.9 },
+    fallbackL2Row("Base", 4_166_428_362, 12.16, 62.7),
+    fallbackL2Row("Arbitrum", 1_097_886_185, 6.89, 16.5),
+    fallbackL2Row("Robinhood Chain", 997_060_614, 5.78, 15.0),
+    fallbackL2Row("Optimism", 389_499_163, 9.79, 5.9),
   ],
   rwa: {
     tvl: 1_137_680_923,

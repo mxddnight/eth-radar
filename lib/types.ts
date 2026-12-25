@@ -97,13 +97,18 @@ export type Upgrade = {
 export type L2Row = {
   name: string;
   tvl: number;
+  tvlEth: number | null;
   change7d: number | null;
+  change7dEth: number | null;
   share: number;
 };
 
 export type L2Scoreboard = {
   rows: L2Row[];
   totalTvl: number;
+  totalTvlEth: number | null;
+  ethUsd: number | null;
+  ethUsd7dAgo: number | null;
   updatedAt: string;
   rwa: {
     tvl: number;

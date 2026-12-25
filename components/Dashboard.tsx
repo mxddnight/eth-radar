@@ -1,10 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { clsChange, formatAsOf, formatCompactUsd, formatEth, formatMillions, formatPct, formatTime, formatUsd } from "@/lib/format";
+import { clsChange, formatAsOf, formatCompactUsd, formatEth, formatMillions, formatPct, formatTime, formatTvlEth, formatUsd } from "@/lib/format";
 import type { DashboardPayload, NewsCategory, SourceMeta, Upgrade } from "@/lib/types";
 
 const FILTERS = ["All", "Protocol & Upgrades", "ETFs & Institutions", "L2s & DeFi", "Risks"] as const;
+
+function ethChangeFromUsd(
+  tvl: number,
+  change7d: number | null,
+  ethUsd: number | null,
+  ethUsd7dAgo: number | null,
+): number | null {
+  if (change7d === null || !ethUsd || !ethUsd7dAgo) return null;
+  const priorUsd = tvl / (1 + change7d / 100);
+  if (!priorUsd) return null;
+  const priorEth = priorUsd / ethUsd7dAgo;
+  if (!priorEth) return null;
+  return (((tvl / ethUsd) - priorEth) / priorEth) * 100;
+}
 
 function SourceBadge({ source }: { source: SourceMeta }) {
   return (
@@ -52,6 +66,7 @@ export function Dashboard() {
   const [copied, setCopied] = useState(false);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("All");
   const [activeUpgrade, setActiveUpgrade] = useState("glamsterdam");
+  const [l2Unit, setL2Unit] = useState<"usd" | "eth">("usd");
 
   const load = useCallback(async (force = false) => {
     setLoading(true);
@@ -93,6 +108,10 @@ export function Dashboard() {
   }
 
   const maxFlow = Math.max(1, ...(data?.etf.days.map((d) => Math.abs(d.net)) ?? [1]));
+  const ethUsd = data?.l2.ethUsd ?? data?.market.priceUsd ?? null;
+  const ethUsd7dAgo =
+    data?.l2.ethUsd7dAgo ??
+    (data && Number.isFinite(data.market.change7d) ? data.market.priceUsd / (1 + data.market.change7d / 100) : null);
 
   return (
     <div className="shell">
@@ -131,7 +150,14 @@ export function Dashboard() {
                 <SourceBadge source={data.market.source} />
               </div>
             </div>
-            {data.market.source.state !== "live" && <AsOf date={data.market.updatedAt} />}
+            {data.market.source.state !== "live" && (
+              <>
+                <AsOf date={data.market.updatedAt} />
+                <button className="retry" onClick={() => void load(true)}>
+                  Retry market feed
+                </button>
+              </>
+            )}
             <div className="pulse-grid">
               <article>
                 <span>ETH / USD</span>
@@ -168,6 +194,7 @@ export function Dashboard() {
               </div>
               <div className="head-meta">
                 <ModuleStamp updatedAt={data.take.updatedAt} />
+                <SourceBadge source={data.take.source} />
                 <button className="copy" onClick={() => void copyDigest()}>
                   {copied ? "Copied" : "Copy Digest"}
                 </button>
@@ -387,8 +414,22 @@ export function Dashboard() {
                 Retry L2 feed
               </button>
             )}
+            <div className="unit-toggle" role="group" aria-label="L2 TVL unit">
+              <button type="button" className={l2Unit === "usd" ? "active" : ""} onClick={() => setL2Unit("usd")}>
+                USD
+              </button>
+              <button type="button" className={l2Unit === "eth" ? "active" : ""} onClick={() => setL2Unit("eth")}>
+                ETH
+              </button>
+            </div>
+            <p className="note">
+              {l2Unit === "usd"
+                ? "USD TVL moves with both deposits and the ETH price."
+                : "ETH TVL divides DefiLlama USD TVL by the ETH price, so a price move alone does not look like an inflow."}
+              {ethUsd ? ` ETH price used: ${formatUsd(ethUsd)}.` : " ETH price unavailable, so ETH figures are blank."}
+            </p>
             <div className="table-wrap">
-              <table>
+              <table className="l2-table">
                 <thead>
                   <tr>
                     <th>Network</th>
@@ -398,27 +439,47 @@ export function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.l2.rows.map((row) => (
-                    <tr key={row.name}>
-                      <td>{row.name}</td>
-                      <td>{formatCompactUsd(row.tvl)}</td>
-                      <td className={clsChange(row.change7d ?? 0)}>{row.change7d === null ? "—" : formatPct(row.change7d)}</td>
-                      <td>
-                        <div className="share">
-                          <i style={{ width: `${Math.max(4, row.share)}%` }} />
-                          <span>{row.share.toFixed(1)}%</span>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {data.l2.rows.map((row) => {
+                    const tvlEth = row.tvlEth ?? (ethUsd ? row.tvl / ethUsd : null);
+                    const change =
+                      l2Unit === "usd"
+                        ? row.change7d
+                        : (row.change7dEth ?? ethChangeFromUsd(row.tvl, row.change7d, ethUsd, ethUsd7dAgo));
+                    return (
+                      <tr key={row.name}>
+                        <td>{row.name}</td>
+                        <td>{l2Unit === "usd" ? formatCompactUsd(row.tvl) : formatTvlEth(tvlEth)}</td>
+                        <td className={clsChange(change ?? 0)}>{change === null ? "—" : formatPct(change)}</td>
+                        <td>
+                          <div className="share">
+                            <span className="share-track" aria-hidden="true">
+                              <i style={{ width: `${Math.max(6, row.share)}%` }} />
+                            </span>
+                            <span>{row.share.toFixed(1)}%</span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
             <div className="rwa">
               <strong>RWA / tokenization momentum</strong>
               <p>
-                Ethereum RWA TVL is {formatCompactUsd(data.l2.rwa.tvl)}. {data.l2.rwa.changeHint} Leaders:{" "}
-                {data.l2.rwa.leaders.map((item) => `${item.name} (${formatCompactUsd(item.tvl)})`).join(" · ")}.
+                Ethereum RWA TVL is{" "}
+                {l2Unit === "usd"
+                  ? formatCompactUsd(data.l2.rwa.tvl)
+                  : formatTvlEth(ethUsd ? data.l2.rwa.tvl / ethUsd : null)}
+                . {data.l2.rwa.changeHint} Leaders:{" "}
+                {data.l2.rwa.leaders
+                  .map((item) =>
+                    l2Unit === "usd"
+                      ? `${item.name} (${formatCompactUsd(item.tvl)})`
+                      : `${item.name} (${formatTvlEth(ethUsd ? item.tvl / ethUsd : null)})`,
+                  )
+                  .join(" · ")}
+                .
               </p>
             </div>
           </section>

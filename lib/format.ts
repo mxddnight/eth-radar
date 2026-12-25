@@ -35,6 +35,15 @@ export function formatEth(value: number): string {
   return `${value.toFixed(1)} ETH`;
 }
 
+export function formatTvlEth(value: number | null): string {
+  if (value === null || Number.isNaN(value)) return "—";
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(2)}M ETH`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)}K ETH`;
+  return `${sign}${abs.toFixed(0)} ETH`;
+}
+
 export function formatAsOf(value: string): string {
   const date = new Date(value.length === 10 ? `${value}T00:00:00Z` : value);
   if (Number.isNaN(date.getTime())) return value;

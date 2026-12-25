@@ -109,10 +109,11 @@ async function loadMarket(): Promise<MarketPulse> {
   if (fresh) return { ...fresh, source: fresh.source.state === "live" ? cachedMeta("CoinGecko cache") : fresh.source };
   try {
     const text = await fetchAllowed(
-      "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=ethereum&price_change_percentage=24h,7d",
+      "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=ethereum,bitcoin&price_change_percentage=24h,7d",
     );
     const rows = parseJson<
       Array<{
+        id: string;
         current_price: number;
         price_change_percentage_24h_in_currency: number;
         price_change_percentage_7d_in_currency: number;
@@ -121,16 +122,15 @@ async function loadMarket(): Promise<MarketPulse> {
         last_updated: string;
       }>
     >(text);
-    const eth = rows[0];
-    const priceText = await fetchAllowed(
-      "https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=usd,btc",
-    );
-    const simple = parseJson<{ ethereum: { usd: number; btc: number } }>(priceText);
+    const eth = rows.find((row) => row.id === "ethereum");
+    const btc = rows.find((row) => row.id === "bitcoin");
+    if (!eth || !btc || !btc.current_price) throw new Error("CoinGecko market rows missing");
+    // ETH/BTC is ETH USD divided by BTC USD from the same CoinGecko markets print.
     const pulse: MarketPulse = {
       priceUsd: eth.current_price,
       change24h: eth.price_change_percentage_24h_in_currency,
       change7d: eth.price_change_percentage_7d_in_currency,
-      ethBtc: simple.ethereum.btc,
+      ethBtc: eth.current_price / btc.current_price,
       marketCap: eth.market_cap,
       volume24h: eth.total_volume,
       updatedAt: eth.last_updated,
@@ -316,7 +316,17 @@ async function chainChange7d(name: string): Promise<number | null> {
   }
 }
 
-async function loadL2(): Promise<L2Scoreboard> {
+function ethChange7d(tvl: number, change7d: number | null, ethUsd: number | null, ethUsd7dAgo: number | null): number | null {
+  if (change7d === null || !ethUsd || !ethUsd7dAgo) return null;
+  const priorUsd = tvl / (1 + change7d / 100);
+  if (!priorUsd) return null;
+  const nowEth = tvl / ethUsd;
+  const priorEth = priorUsd / ethUsd7dAgo;
+  if (!priorEth) return null;
+  return ((nowEth - priorEth) / priorEth) * 100;
+}
+
+async function loadL2(market: MarketPulse): Promise<L2Scoreboard> {
   const fresh = cached<L2Scoreboard>("l2", 5 * 60_000);
   if (fresh) return fresh;
   try {
@@ -324,6 +334,8 @@ async function loadL2(): Promise<L2Scoreboard> {
       fetchAllowed("https://api.llama.fi/v2/chains"),
       fetchAllowed("https://api.llama.fi/protocols", { maxBytes: 12_000_000, timeoutMs: 20_000 }),
     ]);
+    const ethUsd = market.priceUsd || null;
+    const ethUsd7dAgo = ethUsd && Number.isFinite(market.change7d) ? ethUsd / (1 + market.change7d / 100) : null;
     const chains = parseJson<Array<{ name: string; tvl: number }>>(chainsText);
     const byName = new Map(chains.map((c) => [c.name, c.tvl]));
     const selected = L2_CHAINS.map((c) => ({
@@ -337,7 +349,9 @@ async function loadL2(): Promise<L2Scoreboard> {
       .map((row, i) => ({
         name: row.name,
         tvl: row.tvl,
+        tvlEth: ethUsd ? row.tvl / ethUsd : null,
         change7d: changes[i] ?? null,
+        change7dEth: ethChange7d(row.tvl, changes[i] ?? null, ethUsd, ethUsd7dAgo),
         share: totalTvl ? (row.tvl / totalTvl) * 100 : 0,
       }))
       .sort((a, b) => b.tvl - a.tvl);
@@ -357,6 +371,9 @@ async function loadL2(): Promise<L2Scoreboard> {
     const board: L2Scoreboard = {
       rows,
       totalTvl,
+      totalTvlEth: ethUsd ? totalTvl / ethUsd : null,
+      ethUsd,
+      ethUsd7dAgo,
       rwa: {
         tvl: rwaTvl,
         changeHint:
@@ -476,7 +493,7 @@ async function loadNews(): Promise<NewsFeed> {
     source:
       failedSources.length === 0
         ? live("RSS feeds")
-        : live("RSS feeds", `Live with gaps: ${failedSources.join(", ")}`),
+        : cachedMeta("RSS feeds", `Some sources failed: ${failedSources.join(", ")}. Showing the feeds that loaded.`),
   };
   return store("news", feed);
 }
@@ -560,17 +577,19 @@ function pickTake(market: MarketPulse, etf: EtfFlows, staking: StakingSnapshot, 
     risk,
     digest,
     updatedAt: new Date().toISOString(),
-    source: live("Synthesized from live modules"),
+    source: [market.source, etf.source, staking.source, l2.source, news.source].some((source) => source.state !== "live")
+      ? cachedMeta("Synthesized from available modules", "One or more inputs were cached or fallback, so this take is not fully live.")
+      : live("Synthesized from live modules"),
   };
 }
 
 export async function loadDashboard(force = false): Promise<DashboardPayload> {
   if (force) cache.clear();
-  const [market, etf, staking, l2, news] = await Promise.all([
-    loadMarket(),
+  const market = await loadMarket();
+  const [etf, staking, l2, news] = await Promise.all([
     loadEtf(),
     loadStaking(),
-    loadL2(),
+    loadL2(market),
     loadNews(),
   ]);
   return {
