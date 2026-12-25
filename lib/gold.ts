@@ -4,11 +4,16 @@ import { FALLBACK_GOLD_MACRO, FALLBACK_GOLD_MARKET, FALLBACK_GOLD_RATIOS } from 
 import { fetchAllowed } from "./safe-fetch";
 import type { GoldDashboardPayload, GoldMacro, GoldMarket, GoldRatios } from "./types";
 
-const GOLD_TTL_MS = 10 * 60_000;
+/** Gold API asks clients to cache `/price` for 30 seconds; the UI pulse refreshes every 20s. */
+const GOLD_TTL_MS = 30_000;
+const LBMA_TTL_MS = 10 * 60_000;
 const MACRO_TTL_MS = 30 * 60_000;
 const RATIO_TTL_MS = 20_000;
+/** Gold API live quotes update about every 30s. Older than 5 minutes is labeled delayed. */
+const GOLD_STALE_MS = 5 * 60_000;
 
 type PricePoint = { ts: number; price: number };
+type GoldApiSpot = { price: number; asOf: string; ageMs: number };
 
 function parseSeries(rows: unknown): PricePoint[] {
   if (!Array.isArray(rows)) return [];
@@ -37,66 +42,161 @@ function priorPoint(series: PricePoint[], targetTs: number): PricePoint | null {
   return found;
 }
 
-function marketFromSeries(series: PricePoint[], session: "AM" | "PM", asOf: string): GoldMarket {
+function delayMinutes(ageMs: number): number {
+  return Math.max(1, Math.round(ageMs / 60_000));
+}
+
+function lookbacks(priceUsd: number, series: PricePoint[], anchorTs: number) {
   if (series.length < 8) throw new Error("Gold history too short");
-  const last = series[series.length - 1];
-  const prev = series[series.length - 2];
-  const week = priorPoint(series, last.ts - 7 * 86_400_000);
-  if (!week || !prev) throw new Error("Gold lookback missing");
-  const cutoff = last.ts - 365 * 86_400_000;
+  const day = priorPoint(series, anchorTs - 24 * 86_400_000) ?? series[series.length - 2];
+  const week = priorPoint(series, anchorTs - 7 * 86_400_000);
+  if (!day || !week) throw new Error("Gold lookback missing");
+  const cutoff = anchorTs - 365 * 86_400_000;
   const window = series.filter((point) => point.ts >= cutoff);
   if (window.length < 20) throw new Error("Gold 52-week window too short");
-  const high52w = Math.max(...window.map((point) => point.price));
-  const low52w = Math.min(...window.map((point) => point.price));
+  const high52w = Math.max(priceUsd, ...window.map((point) => point.price));
+  const low52w = Math.min(priceUsd, ...window.map((point) => point.price));
   return {
-    priceUsd: last.price,
-    change24h: ((last.price - prev.price) / prev.price) * 100,
-    change7d: ((last.price - week.price) / week.price) * 100,
+    change24h: ((priceUsd - day.price) / day.price) * 100,
+    change7d: ((priceUsd - week.price) / week.price) * 100,
     high52w,
     low52w,
-    distHigh52wPct: ((last.price - high52w) / high52w) * 100,
-    distLow52wPct: ((last.price - low52w) / low52w) * 100,
-    delayed: true,
-    asOf: asOf || isoDate(last.ts),
-    session,
-    updatedAt: new Date().toISOString(),
-    source: live(
-      "World Gold Council / LBMA Gold Price",
-      "Official LBMA Gold Price AM/PM benchmark published by the World Gold Council. This is a delayed daily fix, not a real-time spot tick.",
-    ),
+    distHigh52wPct: ((priceUsd - high52w) / high52w) * 100,
+    distLow52wPct: ((priceUsd - low52w) / low52w) * 100,
   };
+}
+
+function marketFromLbma(series: PricePoint[], session: "AM" | "PM", asOf: string): GoldMarket {
+  const last = series[series.length - 1];
+  if (!last) throw new Error("LBMA series empty");
+  const stats = lookbacks(last.price, series, last.ts);
+  const asOfDate = asOf || isoDate(last.ts);
+  return {
+    priceUsd: last.price,
+    ...stats,
+    delayed: true,
+    asOf: asOfDate,
+    session,
+    cadence: "Delayed LBMA daily fix",
+    delayLabel: `Delayed · LBMA ${session} · ${asOfDate}`,
+    updatedAt: new Date().toISOString(),
+    source: {
+      state: "fallback",
+      label: "World Gold Council / LBMA Gold Price fallback",
+      detail:
+        "Gold API spot was unreachable. Showing the delayed LBMA Gold Price AM/PM benchmark, which prints twice a day.",
+    },
+  };
+}
+
+function marketFromSpot(spot: GoldApiSpot, series: PricePoint[]): GoldMarket {
+  const stats = lookbacks(spot.price, series, Date.parse(spot.asOf) || Date.now());
+  const delayed = spot.ageMs > GOLD_STALE_MS;
+  const minutes = delayMinutes(spot.ageMs);
+  return {
+    priceUsd: spot.price,
+    ...stats,
+    delayed,
+    asOf: spot.asOf,
+    cadence: delayed ? `Delayed · quote ${minutes} min old` : "Updates about every 30s",
+    delayLabel: delayed ? `Delayed · ${minutes} min` : undefined,
+    updatedAt: new Date().toISOString(),
+    source: delayed
+      ? cachedMeta(
+          "Gold API",
+          `Gold API XAU/USD spot quote is ${minutes} minutes old. The feed normally updates about every 30 seconds. 24h, 7d, and 52-week comparisons use this print against World Gold Council LBMA daily history.`,
+        )
+      : live(
+          "Gold API",
+          "Gold API XAU/USD spot. The public feed updates about every 30 seconds. 24h, 7d, and 52-week comparisons use this print against World Gold Council LBMA daily history.",
+        ),
+  };
+}
+
+async function loadLbmaSeries(): Promise<{ series: PricePoint[]; session: "AM" | "PM"; asOf: string }> {
+  const fresh = cached<{ series: PricePoint[]; session: "AM" | "PM"; asOf: string }>("history-gold-lbma", LBMA_TTL_MS);
+  if (fresh) return fresh;
+  const text = await fetchAllowed("https://fsapi.gold.org/api/goldprice/v13/chart/main", {
+    timeoutMs: 20_000,
+  });
+  const payload = parseJson<{
+    chartData?: { lbma_am_usd?: unknown; lbma_pm_usd?: unknown; asOfDate?: string };
+  }>(text);
+  const am = parseSeries(payload.chartData?.lbma_am_usd);
+  const pm = parseSeries(payload.chartData?.lbma_pm_usd);
+  if (am.length === 0 && pm.length === 0) throw new Error("WGC gold series missing");
+  const useAm = am.length > 0 && (pm.length === 0 || am[am.length - 1].ts >= pm[pm.length - 1].ts);
+  return store("history-gold-lbma", {
+    series: useAm ? am : pm,
+    session: useAm ? "AM" : "PM",
+    asOf: payload.chartData?.asOfDate ?? "",
+  });
+}
+
+async function loadGoldApiSpot(): Promise<GoldApiSpot> {
+  const payload = parseJson<{ price?: unknown; updatedAt?: unknown; symbol?: unknown; currency?: unknown }>(
+    await fetchAllowed("https://api.gold-api.com/price/XAU"),
+  );
+  const price = Number(payload.price);
+  const asOf = typeof payload.updatedAt === "string" ? payload.updatedAt : "";
+  const quotedAt = Date.parse(asOf);
+  if (!Number.isFinite(price) || price <= 0) throw new Error("Gold API price missing");
+  if (!Number.isFinite(quotedAt)) throw new Error("Gold API timestamp missing");
+  if (payload.symbol && payload.symbol !== "XAU") throw new Error("Gold API symbol mismatch");
+  if (payload.currency && payload.currency !== "USD") throw new Error("Gold API currency mismatch");
+  return { price, asOf, ageMs: Math.max(0, Date.now() - quotedAt) };
 }
 
 export async function loadGoldMarket(): Promise<GoldMarket> {
   const fresh = cached<GoldMarket>("market-gold", GOLD_TTL_MS);
   if (fresh) return fresh;
+  const [spotResult, historyResult] = await Promise.allSettled([loadGoldApiSpot(), loadLbmaSeries()]);
+  const spot = spotResult.status === "fulfilled" ? spotResult.value : null;
+  const history = historyResult.status === "fulfilled" ? historyResult.value : stale<{
+    series: PricePoint[];
+    session: "AM" | "PM";
+    asOf: string;
+  }>("history-gold-lbma");
   try {
-    const text = await fetchAllowed("https://fsapi.gold.org/api/goldprice/v13/chart/main", {
-      timeoutMs: 20_000,
-    });
-    const payload = parseJson<{
-      chartData?: { lbma_am_usd?: unknown; lbma_pm_usd?: unknown; asOfDate?: string };
-    }>(text);
-    const am = parseSeries(payload.chartData?.lbma_am_usd);
-    const pm = parseSeries(payload.chartData?.lbma_pm_usd);
-    if (am.length === 0 && pm.length === 0) throw new Error("WGC gold series missing");
-    const useAm = am.length > 0 && (pm.length === 0 || am[am.length - 1].ts >= pm[pm.length - 1].ts);
-    const series = useAm ? am : pm;
-    const market = marketFromSeries(series, useAm ? "AM" : "PM", payload.chartData?.asOfDate ?? "");
-    return store("market-gold", market);
-  } catch {
-    const old = stale<GoldMarket>("market-gold");
-    if (old) {
-      return {
-        ...old,
+    if (spot && history) return store("market-gold", marketFromSpot(spot, history.series));
+    if (spot) {
+      const fallback = FALLBACK_GOLD_MARKET;
+      const delayed = spot.ageMs > GOLD_STALE_MS;
+      const minutes = delayMinutes(spot.ageMs);
+      return store("market-gold", {
+        ...fallback,
+        priceUsd: spot.price,
+        delayed,
+        asOf: spot.asOf,
+        session: undefined,
+        cadence: delayed ? `Delayed · quote ${minutes} min old` : "Updates about every 30s",
+        delayLabel: delayed ? `Delayed · ${minutes} min` : undefined,
+        distHigh52wPct: ((spot.price - fallback.high52w) / fallback.high52w) * 100,
+        distLow52wPct: ((spot.price - fallback.low52w) / fallback.low52w) * 100,
+        updatedAt: new Date().toISOString(),
         source: cachedMeta(
-          "World Gold Council cache",
-          "Live LBMA Gold Price refresh failed; showing last good delayed print.",
+          "Gold API",
+          "Gold API spot is live, but LBMA daily history was unreachable. 24h, 7d, and 52-week figures are a labeled snapshot.",
         ),
-      };
+      });
     }
-    return FALLBACK_GOLD_MARKET;
+    if (history) return store("market-gold", marketFromLbma(history.series, history.session, history.asOf));
+  } catch {
+    // Fall through to cache or placeholder.
   }
+  const old = stale<GoldMarket>("market-gold");
+  if (old) {
+    return {
+      ...old,
+      delayed: true,
+      delayLabel: old.delayLabel ?? "Delayed · cached print",
+      source: cachedMeta(
+        old.source.label.includes("Gold API") ? "Gold API cache" : "World Gold Council cache",
+        "Live gold refresh failed; showing last good print.",
+      ),
+    };
+  }
+  return FALLBACK_GOLD_MARKET;
 }
 
 function parseFredCsv(text: string): Array<{ date: string; value: number }> {
@@ -225,7 +325,7 @@ export async function loadGoldMacro(): Promise<GoldMacro> {
 
 export async function loadGoldRatios(goldUsd: number): Promise<GoldRatios> {
   const fresh = cached<GoldRatios>("ratios-gold", RATIO_TTL_MS);
-  if (fresh) return fresh;
+  if (fresh && fresh.goldUsd === goldUsd) return fresh;
   try {
     if (!goldUsd) throw new Error("Gold price missing");
     const text = await fetchAllowed(
@@ -245,7 +345,7 @@ export async function loadGoldRatios(goldUsd: number): Promise<GoldRatios> {
       ethGold: eth / goldUsd,
       solGold: sol / goldUsd,
       updatedAt: new Date().toISOString(),
-      source: live("CoinGecko + World Gold Council", "Ratios divide CoinGecko USD prices by the delayed LBMA gold print."),
+      source: live("CoinGecko + Gold API", "Ratios divide CoinGecko USD prices by the same XAU/USD print shown in Market Pulse."),
     };
     return store("ratios-gold", ratios);
   } catch {
@@ -283,7 +383,8 @@ export async function loadGoldDashboard(): Promise<GoldDashboardPayload> {
   };
 }
 
-export async function loadGoldMarketPulse(): Promise<{ updatedAt: string; market: GoldMarket }> {
+export async function loadGoldMarketPulse(): Promise<{ updatedAt: string; market: GoldMarket; ratios: GoldRatios }> {
   const market = await loadGoldMarket();
-  return { updatedAt: new Date().toISOString(), market };
+  const ratios = await loadGoldRatios(market.priceUsd);
+  return { updatedAt: new Date().toISOString(), market, ratios };
 }

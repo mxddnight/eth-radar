@@ -20,6 +20,8 @@ const ALLOWED_HOSTS = new Set([
   "solanafloor.com",
   "fsapi.gold.org",
   "www.gold.org",
+  "api.gold-api.com",
+  "gold-api.com",
   "alfred.stlouisfed.org",
   "api.stlouisfed.org",
   "fred.stlouisfed.org",

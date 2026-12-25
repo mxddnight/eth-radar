@@ -19,6 +19,7 @@ import type {
   DashboardPayload,
   EthDashboardPayload,
   GoldMarket,
+  GoldRatios,
   MarketPulse,
   NewsCategory,
   SolDashboardPayload,
@@ -225,14 +226,23 @@ export function Dashboard() {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error || "Market refresh failed");
       }
-      const payload = (await response.json()) as { updatedAt: string; market: MarketPulse | GoldMarket };
+      const payload = (await response.json()) as {
+        updatedAt: string;
+        market: MarketPulse | GoldMarket;
+        ratios?: GoldRatios;
+      };
       setBooks((current) => {
         const existing = current[nextAsset];
         if (!existing) return current;
         if (existing.asset === "gold") {
           return {
             ...current,
-            gold: { ...existing, updatedAt: payload.updatedAt, market: payload.market as GoldMarket },
+            gold: {
+              ...existing,
+              updatedAt: payload.updatedAt,
+              market: payload.market as GoldMarket,
+              ratios: payload.ratios ?? existing.ratios,
+            },
           };
         }
         return {
@@ -333,7 +343,7 @@ export function Dashboard() {
             <div className="pulse-head">
               <h2>Market Pulse</h2>
               <div className="head-meta">
-                <span className="module-stamp">Delayed daily fix</span>
+                <span className="module-stamp">{goldData.market.cadence}</span>
                 <ModuleStamp updatedAt={goldData.market.updatedAt} />
                 <SourceBadge source={goldData.market.source} />
               </div>
@@ -349,11 +359,16 @@ export function Dashboard() {
             <div className="pulse-grid gold-pulse">
               <article>
                 <span>
-                  XAU / USD {goldData.market.delayed ? <em className="delayed-tag">Delayed</em> : null}
+                  XAU / USD{" "}
+                  {goldData.market.delayed ? (
+                    <em className="delayed-tag">{goldData.market.delayLabel ?? "Delayed"}</em>
+                  ) : null}
                 </span>
                 <strong>{formatUsd(goldData.market.priceUsd)}</strong>
                 <small>
-                  LBMA {goldData.market.session} · as of {formatAsOf(goldData.market.asOf)}
+                  {goldData.market.session
+                    ? `LBMA ${goldData.market.session} · as of ${formatAsOf(goldData.market.asOf)}`
+                    : `Gold API · quote ${formatTime(goldData.market.asOf)}`}
                 </small>
               </article>
               <article>
@@ -420,7 +435,7 @@ export function Dashboard() {
                   <small>SOL {formatUsd(goldData.ratios.solUsd)}</small>
                 </article>
               </div>
-              <p className="note">Each ratio is the coin’s USD price divided by the delayed XAU/USD print.</p>
+              <p className="note">Each ratio is the coin’s USD price divided by the same XAU/USD print.</p>
             </section>
 
             <section className="card">
@@ -464,7 +479,7 @@ export function Dashboard() {
           </div>
 
           <footer className="site-footer">
-            Data: World Gold Council / LBMA Gold Price, CoinGecko, FRED, Kraken PAXGUSD. Gold spot is delayed.
+            Data: Gold API XAU/USD spot, World Gold Council / LBMA Gold Price fallback and daily history, CoinGecko, FRED, Kraken PAXGUSD.
           </footer>
         </>
       )}
