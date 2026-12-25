@@ -18,6 +18,7 @@ import type {
   AssetId,
   DashboardPayload,
   EthDashboardPayload,
+  GoldMarket,
   MarketPulse,
   NewsCategory,
   SolDashboardPayload,
@@ -224,11 +225,20 @@ export function Dashboard() {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error || "Market refresh failed");
       }
-      const payload = (await response.json()) as { updatedAt: string; market: MarketPulse };
+      const payload = (await response.json()) as { updatedAt: string; market: MarketPulse | GoldMarket };
       setBooks((current) => {
         const existing = current[nextAsset];
         if (!existing) return current;
-        return { ...current, [nextAsset]: { ...existing, updatedAt: payload.updatedAt, market: payload.market } };
+        if (existing.asset === "gold") {
+          return {
+            ...current,
+            gold: { ...existing, updatedAt: payload.updatedAt, market: payload.market as GoldMarket },
+          };
+        }
+        return {
+          ...current,
+          [nextAsset]: { ...existing, updatedAt: payload.updatedAt, market: payload.market as MarketPulse },
+        };
       });
       setError(null);
     } catch (err) {
@@ -249,44 +259,51 @@ export function Dashboard() {
   }, [asset, load, loadMarket]);
 
   const news = useMemo(() => {
-    if (!data) return [];
+    if (!data || data.asset === "gold") return [];
     if (filter === "All") return data.news.items;
     return data.news.items.filter((item) => item.categories.includes(filter as NewsCategory));
   }, [data, filter]);
 
   const ethData = data?.asset === "eth" ? data : null;
   const solData = data?.asset === "sol" ? data : null;
+  const goldData = data?.asset === "gold" ? data : null;
+  const coinData = ethData ?? solData;
   const selectedUpgrade: Upgrade | undefined =
     ethData?.upgrades.find((item) => item.id === activeUpgrade) ?? ethData?.upgrades[0];
 
   async function copyDigest() {
-    if (!data) return;
-    await navigator.clipboard.writeText(data.take.digest);
+    if (!coinData) return;
+    await navigator.clipboard.writeText(coinData.take.digest);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
   }
 
-  const maxFlow = Math.max(1, ...(data?.etf.days.map((d) => Math.abs(d.net)) ?? [1]));
+  const maxFlow = Math.max(1, ...(coinData?.etf.days.map((d) => Math.abs(d.net)) ?? [1]));
   const ethUsd = ethData?.l2.ethUsd ?? ethData?.market.priceUsd ?? null;
   const ethUsd7dAgo =
     ethData?.l2.ethUsd7dAgo ??
     (ethData && Number.isFinite(ethData.market.change7d)
       ? ethData.market.priceUsd / (1 + ethData.market.change7d / 100)
       : null);
-  const symbol = asset === "sol" ? "SOL" : "ETH";
+  const symbol = asset === "sol" ? "SOL" : asset === "gold" ? "GOLD" : "ETH";
 
   return (
     <div className="shell">
       <header className="topbar">
         <div>
-          <p className="eyebrow">{asset === "sol" ? "Solana intelligence" : "Ethereum intelligence"}</p>
-          <h1>{asset === "sol" ? "SOL Radar" : "ETH Radar"}</h1>
+          <p className="eyebrow">
+            {asset === "sol" ? "Solana intelligence" : asset === "gold" ? "Gold intelligence" : "Ethereum intelligence"}
+          </p>
+          <h1>{asset === "sol" ? "SOL Radar" : asset === "gold" ? "GOLD Radar" : "ETH Radar"}</h1>
           <div className="coin-switch" role="group" aria-label="Coin switch">
             <button type="button" className={asset === "eth" ? "active" : ""} onClick={() => setAsset("eth")}>
               ETH
             </button>
             <button type="button" className={asset === "sol" ? "active" : ""} onClick={() => setAsset("sol")}>
               SOL
+            </button>
+            <button type="button" className={asset === "gold" ? "active" : ""} onClick={() => setAsset("gold")}>
+              GOLD
             </button>
           </div>
         </div>
@@ -310,20 +327,162 @@ export function Dashboard() {
 
       {!data && loading && <div className="loading-card">Pulling live {symbol} signals…</div>}
 
-      {data && (
+      {goldData && (
+        <>
+          <section className="pulse" aria-label="Gold market pulse">
+            <div className="pulse-head">
+              <h2>Market Pulse</h2>
+              <div className="head-meta">
+                <span className="module-stamp">Delayed daily fix</span>
+                <ModuleStamp updatedAt={goldData.market.updatedAt} />
+                <SourceBadge source={goldData.market.source} />
+              </div>
+            </div>
+            {goldData.market.source.state !== "live" && (
+              <>
+                <AsOf date={goldData.market.asOf} />
+                <button className="retry" onClick={() => void load("gold", true)}>
+                  Retry market feed
+                </button>
+              </>
+            )}
+            <div className="pulse-grid gold-pulse">
+              <article>
+                <span>
+                  XAU / USD {goldData.market.delayed ? <em className="delayed-tag">Delayed</em> : null}
+                </span>
+                <strong>{formatUsd(goldData.market.priceUsd)}</strong>
+                <small>
+                  LBMA {goldData.market.session} · as of {formatAsOf(goldData.market.asOf)}
+                </small>
+              </article>
+              <article>
+                <span>24h</span>
+                <strong className={clsChange(goldData.market.change24h)}>{formatPct(goldData.market.change24h)}</strong>
+              </article>
+              <article>
+                <span>7d</span>
+                <strong className={clsChange(goldData.market.change7d)}>{formatPct(goldData.market.change7d)}</strong>
+              </article>
+              <article>
+                <span>Vs 52-week high</span>
+                <strong className={clsChange(goldData.market.distHigh52wPct)}>
+                  {formatPct(goldData.market.distHigh52wPct)}
+                </strong>
+                <small>{formatUsd(goldData.market.high52w)}</small>
+              </article>
+              <article>
+                <span>Vs 52-week low</span>
+                <strong className={clsChange(goldData.market.distLow52wPct)}>
+                  {formatPct(goldData.market.distLow52wPct)}
+                </strong>
+                <small>{formatUsd(goldData.market.low52w)}</small>
+              </article>
+            </div>
+          </section>
+
+          <StructureModule structure={goldData.structure} onRetry={() => void load("gold", true)} />
+
+          <div className="split">
+            <section className="card">
+              <div className="section-head">
+                <div>
+                  <p className="eyebrow">Cross-asset</p>
+                  <h2>Gold Ratios</h2>
+                </div>
+                <div className="head-meta">
+                  <ModuleStamp updatedAt={goldData.ratios.updatedAt} />
+                  <SourceBadge source={goldData.ratios.source} />
+                </div>
+              </div>
+              {goldData.ratios.source.state !== "live" && (
+                <>
+                  <AsOf date={goldData.ratios.updatedAt} />
+                  <button className="retry" onClick={() => void load("gold", true)}>
+                    Retry ratio feed
+                  </button>
+                </>
+              )}
+              <div className="stat-row">
+                <article>
+                  <span>BTC / gold</span>
+                  <strong>{goldData.ratios.btcGold.toFixed(3)}</strong>
+                  <small>BTC {formatUsd(goldData.ratios.btcUsd)}</small>
+                </article>
+                <article>
+                  <span>ETH / gold</span>
+                  <strong>{goldData.ratios.ethGold.toFixed(4)}</strong>
+                  <small>ETH {formatUsd(goldData.ratios.ethUsd)}</small>
+                </article>
+                <article>
+                  <span>SOL / gold</span>
+                  <strong>{goldData.ratios.solGold.toFixed(5)}</strong>
+                  <small>SOL {formatUsd(goldData.ratios.solUsd)}</small>
+                </article>
+              </div>
+              <p className="note">Each ratio is the coin’s USD price divided by the delayed XAU/USD print.</p>
+            </section>
+
+            <section className="card">
+              <div className="section-head">
+                <div>
+                  <p className="eyebrow">Rates</p>
+                  <h2>Macro</h2>
+                </div>
+                <div className="head-meta">
+                  <ModuleStamp updatedAt={goldData.macro.updatedAt} />
+                  <SourceBadge source={goldData.macro.source} />
+                </div>
+              </div>
+              {goldData.macro.source.state !== "live" && (
+                <>
+                  <AsOf date={goldData.macro.nominal10yDate} />
+                  <button className="retry" onClick={() => void load("gold", true)}>
+                    Retry macro feed
+                  </button>
+                </>
+              )}
+              <div className="stat-row">
+                <article>
+                  <span>US 10-year yield</span>
+                  <strong>{goldData.macro.nominal10y.toFixed(2)}%</strong>
+                  <AsOf date={goldData.macro.nominal10yDate} />
+                </article>
+                <article>
+                  <span>10-year real yield</span>
+                  <strong>{goldData.macro.real10y.toFixed(2)}%</strong>
+                  <AsOf date={goldData.macro.real10yDate} />
+                </article>
+                <article>
+                  <span>Breakeven gap</span>
+                  <strong>{(goldData.macro.nominal10y - goldData.macro.real10y).toFixed(2)}%</strong>
+                  <small>nominal minus real</small>
+                </article>
+              </div>
+              <p className="note">FRED series DGS10 and DFII10. Daily official prints, not live futures ticks.</p>
+            </section>
+          </div>
+
+          <footer className="site-footer">
+            Data: World Gold Council / LBMA Gold Price, CoinGecko, FRED, Kraken PAXGUSD. Gold spot is delayed.
+          </footer>
+        </>
+      )}
+
+      {coinData && (
         <>
           <section className="pulse" aria-label="Live market pulse">
             <div className="pulse-head">
               <h2>Live Market Pulse</h2>
               <div className="head-meta">
                 <span className="module-stamp">Updates every 20s</span>
-                <ModuleStamp updatedAt={data.market.updatedAt} />
-                <SourceBadge source={data.market.source} />
+                <ModuleStamp updatedAt={coinData.market.updatedAt} />
+                <SourceBadge source={coinData.market.source} />
               </div>
             </div>
-            {data.market.source.state !== "live" && (
+            {coinData.market.source.state !== "live" && (
               <>
-                <AsOf date={data.market.updatedAt} />
+                <AsOf date={coinData.market.updatedAt} />
                 <button className="retry" onClick={() => void load(asset, true)}>
                   Retry market feed
                 </button>
@@ -332,32 +491,32 @@ export function Dashboard() {
             <div className="pulse-grid">
               <article>
                 <span>{symbol} / USD</span>
-                <strong>{formatUsd(data.market.priceUsd)}</strong>
+                <strong>{formatUsd(coinData.market.priceUsd)}</strong>
               </article>
               <article>
                 <span>24h</span>
-                <strong className={clsChange(data.market.change24h)}>{formatPct(data.market.change24h)}</strong>
+                <strong className={clsChange(coinData.market.change24h)}>{formatPct(coinData.market.change24h)}</strong>
               </article>
               <article>
                 <span>7d</span>
-                <strong className={clsChange(data.market.change7d)}>{formatPct(data.market.change7d)}</strong>
+                <strong className={clsChange(coinData.market.change7d)}>{formatPct(coinData.market.change7d)}</strong>
               </article>
               <article>
                 <span>{symbol} / BTC</span>
-                <strong>{data.market.btcRatio.toFixed(asset === "sol" ? 6 : 5)}</strong>
+                <strong>{coinData.market.btcRatio.toFixed(asset === "sol" ? 6 : 5)}</strong>
               </article>
               <article>
                 <span>Market cap</span>
-                <strong>{formatCompactUsd(data.market.marketCap)}</strong>
+                <strong>{formatCompactUsd(coinData.market.marketCap)}</strong>
               </article>
               <article>
                 <span>24h volume</span>
-                <strong>{formatCompactUsd(data.market.volume24h)}</strong>
+                <strong>{formatCompactUsd(coinData.market.volume24h)}</strong>
               </article>
             </div>
           </section>
 
-          <StructureModule structure={data.structure} onRetry={() => void load(asset, true)} />
+          <StructureModule structure={coinData.structure} onRetry={() => void load(asset, true)} />
 
           <section className="card take">
             <div className="section-head">
@@ -366,15 +525,15 @@ export function Dashboard() {
                 <h2>Today&apos;s Take</h2>
               </div>
               <div className="head-meta">
-                <ModuleStamp updatedAt={data.take.updatedAt} />
-                <SourceBadge source={data.take.source} />
+                <ModuleStamp updatedAt={coinData.take.updatedAt} />
+                <SourceBadge source={coinData.take.source} />
                 <button className="copy" onClick={() => void copyDigest()}>
                   {copied ? "Copied" : "Copy Digest"}
                 </button>
               </div>
             </div>
             <div className="take-grid">
-              {data.take.catalysts.map((item, index) => (
+              {coinData.take.catalysts.map((item, index) => (
                 <a key={item.title} className="catalyst" href={item.href} target="_blank" rel="noopener noreferrer">
                   <span>Catalyst {index + 1}</span>
                   <strong>{item.title}</strong>
@@ -382,11 +541,11 @@ export function Dashboard() {
                   <em>{item.source}</em>
                 </a>
               ))}
-              <a className="risk" href={data.take.risk.href} target="_blank" rel="noopener noreferrer">
+              <a className="risk" href={coinData.take.risk.href} target="_blank" rel="noopener noreferrer">
                 <span>Risk to Watch</span>
-                <strong>{data.take.risk.title}</strong>
-                <p>{data.take.risk.summary}</p>
-                <em>{data.take.risk.source}</em>
+                <strong>{coinData.take.risk.title}</strong>
+                <p>{coinData.take.risk.summary}</p>
+                <em>{coinData.take.risk.source}</em>
               </a>
             </div>
           </section>
@@ -399,32 +558,32 @@ export function Dashboard() {
                   <h2>Spot {symbol} ETF Flows</h2>
                 </div>
                 <div className="head-meta">
-                  <ModuleStamp updatedAt={data.etf.updatedAt} />
-                  <SourceBadge source={data.etf.source} />
+                  <ModuleStamp updatedAt={coinData.etf.updatedAt} />
+                  <SourceBadge source={coinData.etf.source} />
                 </div>
               </div>
-              {data.etf.source.state !== "live" && (
+              {coinData.etf.source.state !== "live" && (
                 <button className="retry" onClick={() => void load(asset, true)}>
                   Retry ETF feed
                 </button>
               )}
               <div className="stat-row">
                 <article>
-                  <span>Daily net {data.etf.dailyDate ? formatAsOf(data.etf.dailyDate) : ""}</span>
-                  <strong className={clsChange(data.etf.dailyNet ?? 0)}>{formatMillions(data.etf.dailyNet)}</strong>
+                  <span>Daily net {coinData.etf.dailyDate ? formatAsOf(coinData.etf.dailyDate) : ""}</span>
+                  <strong className={clsChange(coinData.etf.dailyNet ?? 0)}>{formatMillions(coinData.etf.dailyNet)}</strong>
                 </article>
                 <article>
                   <span>7-day net</span>
-                  <strong className={clsChange(data.etf.sevenDayNet)}>{formatMillions(data.etf.sevenDayNet)}</strong>
+                  <strong className={clsChange(coinData.etf.sevenDayNet)}>{formatMillions(coinData.etf.sevenDayNet)}</strong>
                 </article>
                 <article>
                   <span>Cumulative inflows</span>
-                  <strong>{data.etf.cumulative === null ? "—" : formatMillions(data.etf.cumulative).replace("+", "")}</strong>
-                  <AsOf date={data.etf.issuerCumulativeAsOf} />
+                  <strong>{coinData.etf.cumulative === null ? "—" : formatMillions(coinData.etf.cumulative).replace("+", "")}</strong>
+                  <AsOf date={coinData.etf.issuerCumulativeAsOf} />
                 </article>
               </div>
               <div className="bars" role="img" aria-label="Daily ETF net flows">
-                {data.etf.days.map((day) => (
+                {coinData.etf.days.map((day) => (
                   <div key={day.date} className="bar-col">
                     <div className="bar-track">
                       <div
@@ -448,7 +607,7 @@ export function Dashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {data.etf.issuers.map((row) => (
+                    {coinData.etf.issuers.map((row) => (
                       <tr key={row.ticker}>
                         <td>
                           <strong>{row.ticker}</strong>
@@ -460,7 +619,7 @@ export function Dashboard() {
                         <td className={clsChange(row.sevenDay)}>{formatMillions(row.sevenDay)}</td>
                         <td>
                           {row.cumulative === null ? "—" : formatMillions(row.cumulative).replace("+", "")}
-                          {row.cumulative !== null && <AsOf date={data.etf.issuerCumulativeAsOf} />}
+                          {row.cumulative !== null && <AsOf date={coinData.etf.issuerCumulativeAsOf} />}
                         </td>
                       </tr>
                     ))}
@@ -703,14 +862,14 @@ export function Dashboard() {
                 <h2>{symbol} News & Voices</h2>
               </div>
               <div className="head-meta">
-                <ModuleStamp updatedAt={data.news.updatedAt} />
-                <SourceBadge source={data.news.source} />
+                <ModuleStamp updatedAt={coinData.news.updatedAt} />
+                <SourceBadge source={coinData.news.source} />
               </div>
             </div>
-            {data.news.source.state !== "live" && <AsOf date={data.news.updatedAt} />}
-            {data.news.failedSources.length > 0 && (
+            {coinData.news.source.state !== "live" && <AsOf date={coinData.news.updatedAt} />}
+            {coinData.news.failedSources.length > 0 && (
               <div className="banner slim">
-                <span>Some feeds missed: {data.news.failedSources.join(", ")}.</span>
+                <span>Some feeds missed: {coinData.news.failedSources.join(", ")}.</span>
                 <button onClick={() => void load(asset, true)}>Retry</button>
               </div>
             )}

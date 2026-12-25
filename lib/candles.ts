@@ -4,9 +4,9 @@ import { buildStructureRead, type Candle } from "./structure";
 import type { AssetId, StructureRead } from "./types";
 import { FALLBACK_STRUCTURE } from "./fallback";
 
-const KRAKEN_PAIR: Record<AssetId, string> = { eth: "ETHUSD", sol: "SOLUSD" };
-const COINBASE_PRODUCT: Record<AssetId, string> = { eth: "ETH-USD", sol: "SOL-USD" };
-const OKX_INST: Record<AssetId, string> = { eth: "ETH-USDT", sol: "SOL-USDT" };
+const KRAKEN_PAIR: Record<AssetId, string> = { eth: "ETHUSD", sol: "SOLUSD", gold: "PAXGUSD" };
+const COINBASE_PRODUCT: Record<AssetId, string> = { eth: "ETH-USD", sol: "SOL-USD", gold: "PAXG-USD" };
+const OKX_INST: Record<AssetId, string> = { eth: "ETH-USDT", sol: "SOL-USDT", gold: "PAXG-USDT" };
 
 function parseKraken(text: string): Candle[] {
   const payload = parseJson<{ error?: string[]; result?: Record<string, unknown> }>(text);
@@ -113,7 +113,12 @@ export async function loadStructure(asset: AssetId): Promise<StructureRead> {
     const read: StructureRead = {
       ...built,
       updatedAt: new Date().toISOString(),
-      source: live(label, "Regime, bias, levels, and Setup A use closed candles only."),
+      source: live(
+        asset === "gold" ? `${label} · PAXGUSD` : label,
+        asset === "gold"
+          ? "Gold structure uses closed PAXGUSD candles as the 4H/daily OHLC proxy. Regime, bias, levels, and Setup A use closed candles only."
+          : "Regime, bias, levels, and Setup A use closed candles only.",
+      ),
     };
     return store(key, read);
   } catch {

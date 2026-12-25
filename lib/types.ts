@@ -1,6 +1,6 @@
 export type SourceState = "live" | "cached" | "fallback";
 
-export type AssetId = "eth" | "sol";
+export type AssetId = "eth" | "sol" | "gold";
 
 export type SourceMeta = {
   state: SourceState;
@@ -246,4 +246,49 @@ export type SolDashboardPayload = {
   news: NewsFeed;
 };
 
-export type DashboardPayload = EthDashboardPayload | SolDashboardPayload;
+export type GoldMarket = {
+  priceUsd: number;
+  change24h: number;
+  change7d: number;
+  high52w: number;
+  low52w: number;
+  distHigh52wPct: number;
+  distLow52wPct: number;
+  delayed: boolean;
+  asOf: string;
+  session: "AM" | "PM";
+  updatedAt: string;
+  source: SourceMeta;
+};
+
+export type GoldRatios = {
+  btcUsd: number;
+  ethUsd: number;
+  solUsd: number;
+  goldUsd: number;
+  btcGold: number;
+  ethGold: number;
+  solGold: number;
+  updatedAt: string;
+  source: SourceMeta;
+};
+
+export type GoldMacro = {
+  nominal10y: number;
+  nominal10yDate: string;
+  real10y: number;
+  real10yDate: string;
+  updatedAt: string;
+  source: SourceMeta;
+};
+
+export type GoldDashboardPayload = {
+  asset: "gold";
+  updatedAt: string;
+  market: GoldMarket;
+  structure: StructureRead;
+  ratios: GoldRatios;
+  macro: GoldMacro;
+};
+
+export type DashboardPayload = EthDashboardPayload | SolDashboardPayload | GoldDashboardPayload;

@@ -11,11 +11,13 @@ import {
   UPGRADES,
 } from "./fallback";
 import { fetchAllowed, safeExternalUrl, stripTags } from "./safe-fetch";
+import { loadGoldDashboard, loadGoldMarketPulse } from "./gold";
 import { loadSolDashboard, loadSolMarketPulse } from "./solana";
 import type {
   AssetId,
   DashboardPayload,
   EthDashboardPayload,
+  GoldMarket,
   EtfDay,
   EtfFlows,
   EtfIssuerRow,
@@ -125,8 +127,11 @@ export async function loadMarket(): Promise<MarketPulse> {
   }
 }
 
-export async function loadMarketPulse(asset: AssetId = "eth"): Promise<{ updatedAt: string; market: MarketPulse }> {
+export async function loadMarketPulse(
+  asset: AssetId = "eth",
+): Promise<{ updatedAt: string; market: MarketPulse | GoldMarket }> {
   if (asset === "sol") return loadSolMarketPulse();
+  if (asset === "gold") return loadGoldMarketPulse();
   const market = await loadMarket();
   return { updatedAt: new Date().toISOString(), market };
 }
@@ -598,6 +603,10 @@ export async function loadDashboard(force = false, asset: AssetId = "eth"): Prom
   if (asset === "sol") {
     if (force) clearCache();
     return loadSolDashboard(force);
+  }
+  if (asset === "gold") {
+    if (force) clearCache();
+    return loadGoldDashboard();
   }
   return loadEthDashboard(force);
 }

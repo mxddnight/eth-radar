@@ -1,6 +1,9 @@
 import type {
   AssetId,
   EtfFlows,
+  GoldMacro,
+  GoldMarket,
+  GoldRatios,
   L2Scoreboard,
   MarketPulse,
   NewsFeed,
@@ -311,6 +314,64 @@ export const FALLBACK_STRUCTURE: Record<AssetId, StructureRead> = {
       label: "Placeholder snapshot",
       detail: "Candle sources were unreachable. Showing a labeled SOL structure snapshot with retry.",
     },
+  },
+  gold: {
+    daily: placeholderTimeframe("1D", 3643.5),
+    h4: placeholderTimeframe("4H", 3643.5),
+    updatedAt: "2026-12-25T00:00:00.000Z",
+    source: {
+      state: "fallback",
+      label: "Placeholder snapshot",
+      detail: "Gold candle sources were unreachable. Showing a labeled PAXG structure snapshot with retry.",
+    },
+  },
+};
+
+export const FALLBACK_GOLD_MARKET: GoldMarket = {
+  priceUsd: 3643.5,
+  change24h: 1.12,
+  change7d: -0.85,
+  high52w: 5501.7,
+  low52w: 3533.2,
+  distHigh52wPct: -33.78,
+  distLow52wPct: 3.12,
+  delayed: true,
+  asOf: "2026-12-24",
+  session: "AM",
+  updatedAt: "2026-12-25T00:00:00.000Z",
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail: "World Gold Council LBMA Gold Price was unreachable. Showing a labeled delayed snapshot with retry.",
+  },
+};
+
+export const FALLBACK_GOLD_RATIOS: GoldRatios = {
+  btcUsd: 49348,
+  ethUsd: 1564.05,
+  solUsd: 61.35,
+  goldUsd: 3643.5,
+  btcGold: 49348 / 3643.5,
+  ethGold: 1564.05 / 3643.5,
+  solGold: 61.35 / 3643.5,
+  updatedAt: "2026-12-25T00:00:00.000Z",
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail: "CoinGecko or the gold print was unreachable. Showing labeled BTC/ETH/SOL gold ratios with retry.",
+  },
+};
+
+export const FALLBACK_GOLD_MACRO: GoldMacro = {
+  nominal10y: 5.02,
+  nominal10yDate: "2026-12-22",
+  real10y: 2.86,
+  real10yDate: "2026-12-22",
+  updatedAt: "2026-12-25T00:00:00.000Z",
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail: "FRED DGS10 and DFII10 were unreachable. Showing a labeled yield snapshot with retry.",
   },
 };
 

@@ -31,7 +31,8 @@ export async function GET(request: NextRequest) {
   try {
     const force = request.nextUrl.searchParams.get("refresh") === "1";
     const marketOnly = request.nextUrl.searchParams.get("market") === "1";
-    const asset = request.nextUrl.searchParams.get("asset") === "sol" ? "sol" : "eth";
+    const assetParam = request.nextUrl.searchParams.get("asset");
+    const asset = assetParam === "sol" || assetParam === "gold" ? assetParam : "eth";
     const payload = marketOnly ? await loadMarketPulse(asset) : await loadDashboard(force, asset);
     return NextResponse.json(payload, {
       headers: { "Cache-Control": "no-store" },
