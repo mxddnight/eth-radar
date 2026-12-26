@@ -1,6 +1,7 @@
 import type {
   AssetId,
   EtfFlows,
+  GexHeatmap,
   GoldMacro,
   GoldMarket,
   GoldRatios,
@@ -293,6 +294,28 @@ function placeholderTimeframe(timeframe: "1D" | "4H", close: number): TimeframeR
     setupLevel: null,
   };
 }
+
+export const FALLBACK_GEX: GexHeatmap = {
+  spot: 0,
+  netGex: 0,
+  callGex: 0,
+  putGex: 0,
+  callWall: null,
+  putWall: null,
+  expiries: [],
+  strikes: [],
+  cells: [],
+  contractCount: 0,
+  openInterestEth: 0,
+  asOf: "2026-12-25T00:00:00.000Z",
+  updatedAt: "2026-12-25T00:00:00.000Z",
+  source: {
+    state: "fallback",
+    label: "Placeholder snapshot",
+    detail:
+      "Live OKX and Deribit ETH option feeds were unreachable and no cached heat map was available. No gamma figures are shown, because a placeholder GEX map would be invented.",
+  },
+};
 
 export const FALLBACK_STRUCTURE: Record<AssetId, StructureRead> = {
   eth: {

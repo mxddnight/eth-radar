@@ -18,6 +18,7 @@ import type {
   AssetId,
   DashboardPayload,
   EthDashboardPayload,
+  GexHeatmap,
   GoldMarket,
   GoldRatios,
   MarketPulse,
@@ -142,6 +143,127 @@ function TimeframeCard({ read }: { read: TimeframeRead }) {
           : ""}
       </p>
     </article>
+  );
+}
+
+function formatExpiry(date: string): string {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(parsed);
+}
+
+function heatColor(value: number, maxAbs: number): string {
+  if (!maxAbs || !value) return "rgba(255, 255, 255, 0.03)";
+  const t = Math.max(-1, Math.min(1, value / maxAbs));
+  if (t >= 0) return `rgba(62, 224, 162, ${0.14 + 0.76 * t})`;
+  return `rgba(255, 107, 125, ${0.14 + 0.76 * -t})`;
+}
+
+function GexModule({ gex, onRetry }: { gex: GexHeatmap; onRetry: () => void }) {
+  const cellMap = new Map(gex.cells.map((cell) => [`${cell.strike}|${cell.expiry}`, cell]));
+  const maxAbs = Math.max(1, ...gex.cells.map((cell) => Math.abs(cell.netGex)));
+  const nearestStrike =
+    gex.strikes.length === 0
+      ? null
+      : gex.strikes.reduce((best, strike) => (Math.abs(strike - gex.spot) < Math.abs(best - gex.spot) ? strike : best));
+
+  return (
+    <section className="card">
+      <div className="section-head">
+        <div>
+          <p className="eyebrow">Options gamma</p>
+          <h2>GEX Heat Map</h2>
+        </div>
+        <div className="head-meta">
+          <ModuleStamp updatedAt={gex.updatedAt} />
+          <SourceBadge source={gex.source} />
+        </div>
+      </div>
+      {gex.source.state !== "live" && (
+        <>
+          <AsOf date={gex.asOf} />
+          <button className="retry" onClick={onRetry}>
+            Retry GEX feed
+          </button>
+        </>
+      )}
+      {gex.cells.length === 0 ? (
+        <div className="empty">
+          <p>No live ETH options heat map is available. Placeholder gamma is not shown.</p>
+        </div>
+      ) : (
+        <>
+          <div className="stat-row">
+            <article>
+              <span>Net GEX</span>
+              <strong className={clsChange(gex.netGex)}>{formatCompactUsd(gex.netGex)}</strong>
+              <small>1% spot move</small>
+            </article>
+            <article>
+              <span>Call wall</span>
+              <strong>{gex.callWall === null ? "—" : formatUsd(gex.callWall, 0)}</strong>
+              <small>largest positive strike</small>
+            </article>
+            <article>
+              <span>Put wall</span>
+              <strong>{gex.putWall === null ? "—" : formatUsd(gex.putWall, 0)}</strong>
+              <small>largest negative strike</small>
+            </article>
+          </div>
+          <p className="note">
+            Dollar gamma by strike and expiry. Calls are positive and puts negative, the usual dealer-short-options
+            convention. Spot {formatUsd(gex.spot)}. Open interest {gex.openInterestEth.toLocaleString("en-US", { maximumFractionDigits: 0 })} ETH
+            across {gex.contractCount} contracts.
+          </p>
+          <div className="gex-legend" aria-hidden="true">
+            <span>Put gamma</span>
+            <i className="gex-legend-bar" />
+            <span>Call gamma</span>
+          </div>
+          <div className="gex-wrap">
+            <table className="gex-table">
+              <thead>
+                <tr>
+                  <th>Strike</th>
+                  {gex.expiries.map((expiry) => (
+                    <th key={expiry}>{formatExpiry(expiry)}</th>
+                  ))}
+                  <th>Net</th>
+                </tr>
+              </thead>
+              <tbody>
+                {gex.strikes.map((strike) => {
+                  const rowNet = gex.expiries.reduce((sum, expiry) => sum + (cellMap.get(`${strike}|${expiry}`)?.netGex ?? 0), 0);
+                  return (
+                    <tr key={strike} className={strike === nearestStrike ? "gex-spot" : undefined}>
+                      <th scope="row">
+                        {formatUsd(strike, 0)}
+                        {strike === nearestStrike ? <small>spot</small> : null}
+                      </th>
+                      {gex.expiries.map((expiry) => {
+                        const cell = cellMap.get(`${strike}|${expiry}`);
+                        const value = cell?.netGex ?? 0;
+                        return (
+                          <td
+                            key={expiry}
+                            style={{ background: heatColor(value, maxAbs) }}
+                            title={`${formatUsd(strike, 0)} · ${expiry}: ${formatCompactUsd(value)} · call OI ${(cell?.callOi ?? 0).toFixed(1)} ETH · put OI ${(cell?.putOi ?? 0).toFixed(1)} ETH`}
+                          >
+                            {value === 0 ? "·" : formatCompactUsd(value)}
+                          </td>
+                        );
+                      })}
+                      <td className={clsChange(rowNet)}>{formatCompactUsd(rowNet)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="structure-foot">GEX heat map, not financial advice. As of {formatTime(gex.asOf)}.</p>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -533,6 +655,8 @@ export function Dashboard() {
 
           <StructureModule structure={coinData.structure} onRetry={() => void load(asset, true)} />
 
+          {ethData ? <GexModule gex={ethData.gex} onRetry={() => void load("eth", true)} /> : null}
+
           <section className="card take">
             <div className="section-head">
               <div>
@@ -916,7 +1040,7 @@ export function Dashboard() {
           <footer className="site-footer">
             {asset === "sol"
               ? "Data: CoinGecko, DefiLlama, CryptoDataAPI / Farside, Solana RPC, status.solana.com, Kraken. News links go to original publishers."
-              : "Data: CoinGecko, DefiLlama, Farside, validatorqueue.com, ultrasound.money, Kraken. News links go to original publishers."}
+              : "Data: CoinGecko, DefiLlama, Farside, validatorqueue.com, ultrasound.money, OKX ETH options, Deribit fallback, Kraken. News links go to original publishers."}
           </footer>
         </>
       )}

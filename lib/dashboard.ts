@@ -11,6 +11,7 @@ import {
   UPGRADES,
 } from "./fallback";
 import { fetchAllowed, safeExternalUrl, stripTags } from "./safe-fetch";
+import { loadGex } from "./gex";
 import { loadGoldDashboard, loadGoldMarketPulse } from "./gold";
 import { loadSolDashboard, loadSolMarketPulse } from "./solana";
 import type {
@@ -579,8 +580,9 @@ function pickTake(market: MarketPulse, etf: EtfFlows, staking: StakingSnapshot, 
 export async function loadEthDashboard(force = false): Promise<EthDashboardPayload> {
   if (force) clearCache();
   const market = await loadMarket();
-  const [structure, etf, staking, l2, news] = await Promise.all([
+  const [structure, gex, etf, staking, l2, news] = await Promise.all([
     loadStructure("eth"),
+    loadGex(),
     loadEtf(),
     loadStaking(),
     loadL2(market),
@@ -591,6 +593,7 @@ export async function loadEthDashboard(force = false): Promise<EthDashboardPaylo
     updatedAt: new Date().toISOString(),
     market,
     structure,
+    gex,
     take: pickTake(market, etf, staking, l2, news),
     etf,
     staking,

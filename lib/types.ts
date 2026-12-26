@@ -184,6 +184,33 @@ export type StructureRead = {
   source: SourceMeta;
 };
 
+export type GexCell = {
+  strike: number;
+  expiry: string;
+  callGex: number;
+  putGex: number;
+  netGex: number;
+  callOi: number;
+  putOi: number;
+};
+
+export type GexHeatmap = {
+  spot: number;
+  netGex: number;
+  callGex: number;
+  putGex: number;
+  callWall: number | null;
+  putWall: number | null;
+  expiries: string[];
+  strikes: number[];
+  cells: GexCell[];
+  contractCount: number;
+  openInterestEth: number;
+  asOf: string;
+  updatedAt: string;
+  source: SourceMeta;
+};
+
 export type SolanaNetwork = {
   tps: number;
   nonVoteTps: number;
@@ -225,6 +252,7 @@ export type EthDashboardPayload = {
   updatedAt: string;
   market: MarketPulse;
   structure: StructureRead;
+  gex: GexHeatmap;
   take: TodaysTake;
   etf: EtfFlows;
   staking: StakingSnapshot;
