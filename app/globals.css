@@ -253,6 +253,50 @@ td small { display: block; color: var(--muted); margin-top: 4px; }
 }
 .rwa { margin-top: 14px; }
 
+.gex-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.gex-legend-bar {
+  display: block;
+  flex: 1;
+  height: 8px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #ff6b7d, rgba(255, 255, 255, 0.08), #3ee0a2);
+}
+.gex-wrap { overflow-x: auto; margin-top: 4px; }
+.gex-table { min-width: 720px; }
+.gex-table th, .gex-table td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 8px 7px;
+}
+.gex-table thead th:first-child,
+.gex-table tbody th {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: #121620;
+  z-index: 1;
+}
+.gex-table tbody th small {
+  display: block;
+  color: var(--amber);
+  font-weight: 500;
+  margin-top: 2px;
+}
+.gex-table tbody tr.gex-spot th,
+.gex-table tbody tr.gex-spot td:last-child {
+  box-shadow: inset 0 0 0 1px rgba(224, 177, 90, 0.45);
+}
+.gex-table td { color: #f4f1ea; }
+
 .pills { flex-wrap: wrap; margin: 14px 0; }
 .pills button.active { background: rgba(139, 124, 255, 0.22); border-color: rgba(139, 124, 255, 0.55); }
 .news-list { display: grid; gap: 10px; }
@@ -292,4 +336,6 @@ td small { display: block; color: var(--muted); margin-top: 4px; }
   .l2-table td:nth-child(1) { white-space: normal; }
   .share { gap: 4px; }
   .share-track { min-width: 28px; }
+  .gex-table { min-width: 640px; }
+  .gex-table th, .gex-table td { padding: 7px 5px; font-size: 11px; }
 }

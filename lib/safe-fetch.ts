@@ -13,6 +13,7 @@ const ALLOWED_HOSTS = new Set([
   "api.kraken.com",
   "api.exchange.coinbase.com",
   "www.okx.com",
+  "www.deribit.com",
   "api.mainnet.solana.com",
   "api.mainnet-beta.solana.com",
   "status.solana.com",
