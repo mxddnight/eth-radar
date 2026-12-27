@@ -296,25 +296,19 @@ function placeholderTimeframe(timeframe: "1D" | "4H", close: number): TimeframeR
 }
 
 export const FALLBACK_GEX: GexHeatmap = {
+  asOf: "2026-12-25T00:00:00.000Z",
   spot: 0,
-  netGex: 0,
-  callGex: 0,
-  putGex: 0,
-  callWall: null,
-  putWall: null,
+  spotSource: "Deribit eth_usd index",
+  sinceExpiry: null,
+  oiTotal: 0,
   expiries: [],
   strikes: [],
   cells: [],
-  contractCount: 0,
-  openInterestEth: 0,
-  asOf: "2026-12-25T00:00:00.000Z",
-  updatedAt: "2026-12-25T00:00:00.000Z",
-  source: {
-    state: "fallback",
-    label: "Placeholder snapshot",
-    detail:
-      "Live OKX and Deribit ETH option feeds were unreachable and no cached heat map was available. No gamma figures are shown, because a placeholder GEX map would be invented.",
-  },
+  byStrike: [],
+  callWall: 0,
+  putWall: 0,
+  flip: null,
+  note: "Naive GEX assumes dealers are short all options. On Deribit, call overwriting often leaves dealers LONG calls, so signed levels may be inverted. Default view is unsigned total gamma.",
 };
 
 export const FALLBACK_STRUCTURE: Record<AssetId, StructureRead> = {

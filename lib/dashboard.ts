@@ -11,7 +11,7 @@ import {
   UPGRADES,
 } from "./fallback";
 import { fetchAllowed, safeExternalUrl, stripTags } from "./safe-fetch";
-import { loadGex } from "./gex";
+import { loadGex } from "./gex-load";
 import { loadGoldDashboard, loadGoldMarketPulse } from "./gold";
 import { loadSolDashboard, loadSolMarketPulse } from "./solana";
 import type {

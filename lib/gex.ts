@@ -1,350 +1,154 @@
-import { cached, cachedMeta, live, parseJson, stale, store } from "./cache";
-import { FALLBACK_GEX } from "./fallback";
-import { fetchAllowed } from "./safe-fetch";
-import type { GexCell, GexHeatmap } from "./types";
+// gex.ts — ETH options gamma module for ETH Radar
+// Data: Deribit public API (no key needed). Contract size = 1 ETH.
+// Exposes: fetchGex() -> { asOf, spot, spotSource, stale, sinceExpiry, oiTotal,
+//   expiries, strikes, cells, byStrike, callWall, putWall, flip }
 
-const GEX_TTL_MS = 60_000;
-const INSTRUMENT_TTL_MS = 10 * 60_000;
-const MAX_STRIKES = 28;
-const SPOT_BAND = 0.28;
+const DERIBIT = "https://www.deribit.com/api/v2/public";
+const STALE_MS = 5 * 60 * 1000;
 
-type ContractGex = {
-  strike: number;
-  expiry: string;
-  expiryTs: number;
-  isCall: boolean;
-  oiEth: number;
-  gex: number;
-};
-
-type OkxSummary = {
-  instId: string;
-  gammaBS: string;
-  fwdPx: string;
-  ts: string;
-};
-
-type OkxOi = {
-  instId: string;
-  oiCcy: string;
-  ts: string;
-};
-
-type OkxInstrument = {
-  instId: string;
-  stk: string;
-  expTime: string;
-  optType: string;
-  state: string;
-};
-
-type DeribitBook = {
-  instrument_name: string;
-  open_interest: number;
-  mark_iv: number;
+type Row = {
+  instrument_name: string;     // e.g. ETH-29DEC26-1600-C
+  open_interest: number;       // in ETH
+  mark_iv: number;             // percent, e.g. 62.5
   underlying_price: number;
-  interest_rate?: number;
-  creation_timestamp: number;
 };
 
-type DeribitInstrument = {
-  instrument_name: string;
+export type Cell = {
   strike: number;
-  expiration_timestamp: number;
-  option_type: "call" | "put";
-  contract_size: number;
-  is_active: boolean;
+  expiry: string;              // ISO date
+  callGex: number;             // $ gamma per 1% move, always >= 0
+  putGex: number;              // $ gamma per 1% move, always >= 0
 };
 
-function nPdf(x: number): number {
-  return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
+const MONTHS: Record<string, number> = {
+  JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5,
+  JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11,
+};
+
+// "29DEC26" -> Date at 08:00 UTC (Deribit expiry time)
+function parseExpiry(code: string): Date {
+  const m = code.match(/^(\d{1,2})([A-Z]{3})(\d{2})$/);
+  if (!m) throw new Error(`bad expiry ${code}`);
+  return new Date(Date.UTC(2000 + +m[3], MONTHS[m[2]], +m[1], 8));
 }
 
-/** Black-Scholes gamma, matching Deribit's published option gamma. */
-export function blackScholesGamma(spot: number, strike: number, years: number, iv: number, rate = 0): number {
-  if (spot <= 0 || strike <= 0 || years <= 0 || iv <= 0) return 0;
-  const vol = iv * Math.sqrt(years);
-  const d1 = (Math.log(spot / strike) + (rate + 0.5 * iv * iv) * years) / vol;
-  return nPdf(d1) / (spot * vol);
+const pdf = (x: number) => Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
+
+// Black-Scholes gamma, r = 0 (fine for crypto at these tenors)
+function bsGamma(S: number, K: number, ivPct: number, T: number): number {
+  const sig = ivPct / 100;
+  if (T <= 0 || sig <= 0 || S <= 0) return 0;
+  const sqrtT = Math.sqrt(T);
+  const d1 = (Math.log(S / K) + 0.5 * sig * sig * T) / (sig * sqrtT);
+  return pdf(d1) / (S * sig * sqrtT);
 }
 
-/** Dollar gamma for a 1% spot move. Calls +, puts −, dealer-short-options convention. */
-export function dollarGex(gamma: number, oiEth: number, spot: number, isCall: boolean): number {
-  const raw = gamma * oiEth * spot * spot * 0.01;
-  return isCall ? raw : -raw;
-}
+// Dollar gamma for a 1% move: gamma * OI * S^2 * 0.01
+const dollarGamma = (g: number, oi: number, S: number) => g * oi * S * S * 0.01;
 
-function isoDateFromMs(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
-}
+type Opt = { K: number; exp: Date; isCall: boolean; oi: number; iv: number };
 
-function parseOkxExpiry(expTime: string): { expiry: string; expiryTs: number } | null {
-  const expiryTs = Number(expTime);
-  if (!Number.isFinite(expiryTs) || expiryTs <= 0) return null;
-  return { expiry: isoDateFromMs(expiryTs), expiryTs };
-}
-
-function parseDeribitName(name: string): { expiryLabel: string; strike: number; isCall: boolean } | null {
-  const match = name.match(/^ETH-(\d{1,2}[A-Z]{3}\d{2})-(\d+(?:\.\d+)?)-([CP])$/);
-  if (!match) return null;
-  return { expiryLabel: match[1], strike: Number(match[2]), isCall: match[3] === "C" };
-}
-
-function yearsUntil(expiryTs: number, now = Date.now()): number {
-  return Math.max((expiryTs - now) / (365.25 * 24 * 3600 * 1000), 1 / (365.25 * 24));
-}
-
-function pickStrikes(contracts: ContractGex[], spot: number): number[] {
-  const byStrike = new Map<number, number>();
-  for (const row of contracts) {
-    byStrike.set(row.strike, (byStrike.get(row.strike) ?? 0) + Math.abs(row.gex));
+function netSigned(opts: Opt[], S: number, now: number): number {
+  // naive convention: dealers short everything -> calls +, puts -
+  let net = 0;
+  for (const o of opts) {
+    const T = (o.exp.getTime() - now) / (365 * 864e5);
+    const dg = dollarGamma(bsGamma(S, o.K, o.iv, T), o.oi, S);
+    net += o.isCall ? dg : -dg;
   }
-  const near = [...byStrike.keys()].filter((strike) => Math.abs(strike / spot - 1) <= SPOT_BAND);
-  const ranked = (near.length >= 8 ? near : [...byStrike.keys()]).sort(
-    (a, b) => (byStrike.get(b) ?? 0) - (byStrike.get(a) ?? 0),
+  return net;
+}
+
+export async function fetchGex() {
+  const res = await fetch(
+    `${DERIBIT}/get_book_summary_by_currency?currency=ETH&kind=option`,
+    { cache: "no-store" }
   );
-  const chosen = new Set(ranked.slice(0, MAX_STRIKES));
-  const nearest = [...byStrike.keys()].sort((a, b) => Math.abs(a - spot) - Math.abs(b - spot))[0];
-  if (nearest !== undefined) chosen.add(nearest);
-  return [...chosen].sort((a, b) => b - a);
-}
+  if (!res.ok) throw new Error(`Deribit ${res.status}`);
+  const json = await res.json();
+  const rows: Row[] = json.result;
+  const fetchedAt = Date.now();
 
-function buildHeatmap(
-  contracts: ContractGex[],
-  spot: number,
-  asOf: string,
-  source: GexHeatmap["source"],
-): GexHeatmap {
-  if (!Number.isFinite(spot) || spot <= 0) throw new Error("ETH spot missing");
-  const liveContracts = contracts.filter((row) => row.oiEth > 0 && Number.isFinite(row.gex) && row.expiryTs > Date.now() - 60_000);
-  if (liveContracts.length < 20) throw new Error("Too few ETH option contracts with open interest");
+  // Spot from Deribit's ETH index, so spot and options come from the same source
+  const idx = await fetch(`${DERIBIT}/get_index_price?index_name=eth_usd`, { cache: "no-store" })
+    .then(r => r.json());
+  const spot: number = idx.result.index_price;
 
-  const expiries = [...new Set(liveContracts.map((row) => row.expiry))].sort();
-  const strikes = pickStrikes(liveContracts, spot);
-  const strikeSet = new Set(strikes);
-  const expirySet = new Set(expiries);
-  const cells = new Map<string, GexCell>();
-
-  for (const strike of strikes) {
-    for (const expiry of expiries) {
-      cells.set(`${strike}|${expiry}`, {
-        strike,
-        expiry,
-        callGex: 0,
-        putGex: 0,
-        netGex: 0,
-        callOi: 0,
-        putOi: 0,
-      });
-    }
+  const now = fetchedAt;
+  const opts: Opt[] = [];
+  for (const r of rows) {
+    const [, exp, k, cp] = r.instrument_name.split("-");
+    const expDate = parseExpiry(exp);
+    if (expDate.getTime() <= now || !r.open_interest || !r.mark_iv) continue;
+    // keep ALL expiries, including dailies (<48h) — that's where gamma is biggest
+    opts.push({ K: +k, exp: expDate, isCall: cp === "C", oi: r.open_interest, iv: r.mark_iv });
   }
 
-  let callGex = 0;
-  let putGex = 0;
-  let openInterestEth = 0;
-  const strikeNet = new Map<number, number>();
+  // Grid: strike x expiry, calls and puts kept separate (unsigned)
+  const map = new Map<string, Cell>();
+  for (const o of opts) {
+    const T = (o.exp.getTime() - now) / (365 * 864e5);
+    const dg = dollarGamma(bsGamma(spot, o.K, o.iv, T), o.oi, spot);
+    const expiry = o.exp.toISOString().slice(0, 10);
+    const key = `${o.K}|${expiry}`;
+    const c = map.get(key) ?? { strike: o.K, expiry, callGex: 0, putGex: 0 };
+    if (o.isCall) c.callGex += dg; else c.putGex += dg;
+    map.set(key, c);
+  }
+  const cells = [...map.values()];
+  const expiries = [...new Set(cells.map(c => c.expiry))].sort();
+  const strikes = [...new Set(cells.map(c => c.strike))].sort((a, b) => b - a);
 
-  for (const row of liveContracts) {
-    openInterestEth += row.oiEth;
-    if (row.isCall) callGex += row.gex;
-    else putGex += row.gex;
-    strikeNet.set(row.strike, (strikeNet.get(row.strike) ?? 0) + row.gex);
-    if (!strikeSet.has(row.strike) || !expirySet.has(row.expiry)) continue;
-    const cell = cells.get(`${row.strike}|${row.expiry}`);
-    if (!cell) continue;
-    if (row.isCall) {
-      cell.callGex += row.gex;
-      cell.callOi += row.oiEth;
-    } else {
-      cell.putGex += row.gex;
-      cell.putOi += row.oiEth;
+  // Per-strike totals: unsigned total is the default view
+  const byStrike = strikes.map(K => {
+    const cs = cells.filter(c => c.strike === K);
+    const call = cs.reduce((s, c) => s + c.callGex, 0);
+    const put = cs.reduce((s, c) => s + c.putGex, 0);
+    return { strike: K, total: call + put, call, put, naiveNet: call - put };
+  });
+
+  const callWall = byStrike.reduce((a, b) => (b.call > a.call ? b : a)).strike;
+  const putWall = byStrike.reduce((a, b) => (b.put > a.put ? b : a)).strike;
+
+  // Gamma flip: sweep spot ±30%, find where naive net GEX crosses zero nearest spot
+  let flip: number | null = null;
+  let prev: { S: number; v: number } | null = null;
+  let best = Infinity;
+  for (let S = spot * 0.7; S <= spot * 1.3; S += spot * 0.005) {
+    const v = netSigned(opts, S, now);
+    if (prev && Math.sign(v) !== Math.sign(prev.v)) {
+      const x = prev.S + (S - prev.S) * (Math.abs(prev.v) / (Math.abs(prev.v) + Math.abs(v)));
+      if (Math.abs(x - spot) < best) { best = Math.abs(x - spot); flip = Math.round(x); }
     }
-    cell.netGex = cell.callGex + cell.putGex;
+    prev = { S, v };
   }
 
-  let callWall: number | null = null;
-  let putWall: number | null = null;
-  let maxCall = 0;
-  let minPut = 0;
-  for (const [strike, net] of strikeNet) {
-    if (net > maxCall) {
-      maxCall = net;
-      callWall = strike;
-    }
-    if (net < minPut) {
-      minPut = net;
-      putWall = strike;
-    }
-  }
+  // "Since expiry" badge: within 3 days after a last-Friday-of-month expiry
+  const d = new Date(now);
+  const lastFri = (y: number, m: number) => {
+    const t = new Date(Date.UTC(y, m + 1, 0, 8));
+    while (t.getUTCDay() !== 5) t.setUTCDate(t.getUTCDate() - 1);
+    return t;
+  };
+  const lf = lastFri(d.getUTCFullYear(), d.getUTCMonth());
+  const sinceExpiry = now >= lf.getTime() && now - lf.getTime() < 3 * 864e5
+    ? `Monthly/quarterly expiry ${lf.toISOString().slice(0, 10)}: OI just rolled off, walls are lighter than usual`
+    : null;
 
   return {
+    asOf: new Date(fetchedAt).toISOString(),
     spot,
-    netGex: callGex + putGex,
-    callGex,
-    putGex,
-    callWall,
-    putWall,
+    spotSource: "Deribit eth_usd index",
+    stale: () => Date.now() - fetchedAt > STALE_MS,
+    sinceExpiry,
+    oiTotal: opts.reduce((s, o) => s + o.oi, 0),
     expiries,
     strikes,
-    cells: [...cells.values()],
-    contractCount: liveContracts.length,
-    openInterestEth,
-    asOf,
-    updatedAt: new Date().toISOString(),
-    source,
+    cells,
+    byStrike,
+    callWall,
+    putWall,
+    flip,
+    note: "Naive GEX assumes dealers are short all options. On Deribit, call overwriting often leaves dealers LONG calls, so signed levels may be inverted. Default view is unsigned total gamma.",
   };
-}
-
-async function loadOkxInstruments(): Promise<OkxInstrument[]> {
-  const fresh = cached<OkxInstrument[]>("gex-okx-inst", INSTRUMENT_TTL_MS);
-  if (fresh) return fresh;
-  const text = await fetchAllowed("https://www.okx.com/api/v5/public/instruments?instType=OPTION&instFamily=ETH-USD", {
-    maxBytes: 2_000_000,
-  });
-  const body = parseJson<{ code: string; data: OkxInstrument[] }>(text);
-  if (body.code !== "0" || !Array.isArray(body.data) || body.data.length < 20) {
-    throw new Error("OKX ETH option instruments missing");
-  }
-  return store(
-    "gex-okx-inst",
-    body.data.filter((row) => row.state === "live"),
-  );
-}
-
-async function loadOkxGex(): Promise<GexHeatmap> {
-  const [summaryText, oiText, instruments, indexText] = await Promise.all([
-    fetchAllowed("https://www.okx.com/api/v5/public/opt-summary?instFamily=ETH-USD", { maxBytes: 2_000_000 }),
-    fetchAllowed("https://www.okx.com/api/v5/public/open-interest?instType=OPTION&instFamily=ETH-USD", {
-      maxBytes: 2_000_000,
-    }),
-    loadOkxInstruments(),
-    fetchAllowed("https://www.okx.com/api/v5/market/index-tickers?instId=ETH-USD"),
-  ]);
-  const summary = parseJson<{ code: string; data: OkxSummary[] }>(summaryText);
-  const oi = parseJson<{ code: string; data: OkxOi[] }>(oiText);
-  const index = parseJson<{ code: string; data: Array<{ idxPx: string; ts: string }> }>(indexText);
-  if (summary.code !== "0" || oi.code !== "0") throw new Error("OKX ETH options feed failed");
-
-  const oiById = new Map(oi.data.map((row) => [row.instId, row]));
-  const instById = new Map(instruments.map((row) => [row.instId, row]));
-  const spot = Number(index.data?.[0]?.idxPx) || Number(summary.data[0]?.fwdPx);
-  if (!Number.isFinite(spot) || spot <= 0) throw new Error("OKX ETH spot missing");
-  const contracts: ContractGex[] = [];
-  let latestTs = Number(index.data?.[0]?.ts) || 0;
-
-  for (const row of summary.data) {
-    const meta = instById.get(row.instId);
-    const interest = oiById.get(row.instId);
-    if (!meta || !interest) continue;
-    const expiry = parseOkxExpiry(meta.expTime);
-    const strike = Number(meta.stk);
-    const gamma = Number(row.gammaBS);
-    const oiEth = Number(interest.oiCcy);
-    if (!expiry || !Number.isFinite(strike) || !Number.isFinite(gamma) || !Number.isFinite(oiEth)) continue;
-    const ts = Math.max(Number(row.ts) || 0, Number(interest.ts) || 0);
-    if (ts > latestTs) latestTs = ts;
-    contracts.push({
-      strike,
-      expiry: expiry.expiry,
-      expiryTs: expiry.expiryTs,
-      isCall: meta.optType === "C",
-      oiEth,
-      gex: dollarGex(gamma, oiEth, spot, meta.optType === "C"),
-    });
-  }
-
-  const asOf = latestTs ? new Date(latestTs).toISOString() : new Date().toISOString();
-  return buildHeatmap(
-    contracts,
-    spot,
-    asOf,
-    live(
-      "OKX ETH-USD options",
-      "Live public OKX gammaBS and open interest. Dollar GEX is gamma × OI × spot² × 1%, calls positive and puts negative.",
-    ),
-  );
-}
-
-async function loadDeribitInstruments(): Promise<DeribitInstrument[]> {
-  const fresh = cached<DeribitInstrument[]>("gex-deribit-inst", INSTRUMENT_TTL_MS);
-  if (fresh) return fresh;
-  const text = await fetchAllowed(
-    "https://www.deribit.com/api/v2/public/get_instruments?currency=ETH&kind=option&expired=false",
-    { maxBytes: 2_000_000 },
-  );
-  const body = parseJson<{ result: DeribitInstrument[] }>(text);
-  if (!Array.isArray(body.result) || body.result.length < 20) throw new Error("Deribit ETH option instruments missing");
-  return store(
-    "gex-deribit-inst",
-    body.result.filter((row) => row.is_active),
-  );
-}
-
-async function loadDeribitGex(): Promise<GexHeatmap> {
-  const [bookText, instruments] = await Promise.all([
-    fetchAllowed("https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=ETH&kind=option", {
-      maxBytes: 2_000_000,
-    }),
-    loadDeribitInstruments(),
-  ]);
-  const book = parseJson<{ result: DeribitBook[] }>(bookText);
-  if (!Array.isArray(book.result) || book.result.length < 20) throw new Error("Deribit ETH option book missing");
-  const instByName = new Map(instruments.map((row) => [row.instrument_name, row]));
-  const contracts: ContractGex[] = [];
-  let spot = 0;
-  let latestTs = 0;
-
-  for (const row of book.result) {
-    const meta = instByName.get(row.instrument_name);
-    const parsed = parseDeribitName(row.instrument_name);
-    if (!meta || !parsed) continue;
-    const iv = Number(row.mark_iv) / 100;
-    const underlying = Number(row.underlying_price);
-    const oiEth = Number(row.open_interest) * (meta.contract_size || 1);
-    if (!Number.isFinite(iv) || !Number.isFinite(underlying) || underlying <= 0) continue;
-    if (underlying > 0) spot = underlying;
-    const gamma = blackScholesGamma(underlying, meta.strike, yearsUntil(meta.expiration_timestamp), iv, Number(row.interest_rate) || 0);
-    const ts = Number(row.creation_timestamp) || 0;
-    if (ts > latestTs) latestTs = ts;
-    contracts.push({
-      strike: meta.strike,
-      expiry: isoDateFromMs(meta.expiration_timestamp),
-      expiryTs: meta.expiration_timestamp,
-      isCall: parsed.isCall,
-      oiEth,
-      gex: dollarGex(gamma, oiEth, underlying, parsed.isCall),
-    });
-  }
-
-  const asOf = latestTs ? new Date(latestTs).toISOString() : new Date().toISOString();
-  return buildHeatmap(
-    contracts,
-    spot,
-    asOf,
-    live(
-      "Deribit ETH options",
-      "OKX live options feed failed. Gamma is Black-Scholes from Deribit live mark IV and spot. Deribit publishes option open interest with an 8-hour delay.",
-    ),
-  );
-}
-
-export async function loadGex(): Promise<GexHeatmap> {
-  const fresh = cached<GexHeatmap>("gex", GEX_TTL_MS);
-  if (fresh) return fresh;
-  try {
-    return store("gex", await loadOkxGex());
-  } catch {
-    try {
-      return store("gex", await loadDeribitGex());
-    } catch {
-      const old = stale<GexHeatmap>("gex");
-      if (old) {
-        return {
-          ...old,
-          source: cachedMeta("GEX cache", "Live OKX and Deribit option feeds failed; showing last good heat map."),
-        };
-      }
-      return FALLBACK_GEX;
-    }
-  }
 }

@@ -189,26 +189,30 @@ export type GexCell = {
   expiry: string;
   callGex: number;
   putGex: number;
-  netGex: number;
-  callOi: number;
-  putOi: number;
+};
+
+export type GexStrikeRow = {
+  strike: number;
+  total: number;
+  call: number;
+  put: number;
+  naiveNet: number;
 };
 
 export type GexHeatmap = {
+  asOf: string;
   spot: number;
-  netGex: number;
-  callGex: number;
-  putGex: number;
-  callWall: number | null;
-  putWall: number | null;
+  spotSource: string;
+  sinceExpiry: string | null;
+  oiTotal: number;
   expiries: string[];
   strikes: number[];
   cells: GexCell[];
-  contractCount: number;
-  openInterestEth: number;
-  asOf: string;
-  updatedAt: string;
-  source: SourceMeta;
+  byStrike: GexStrikeRow[];
+  callWall: number;
+  putWall: number;
+  flip: number | null;
+  note: string;
 };
 
 export type SolanaNetwork = {
