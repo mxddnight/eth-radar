@@ -152,6 +152,14 @@ function formatExpiry(date: string): string {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(parsed);
 }
 
+const GEX_STALE_MS = 5 * 60 * 1000;
+const GEX_VIEWS = [
+  { id: "total", label: "Total" },
+  { id: "callsPuts", label: "Calls vs Puts" },
+  { id: "naive", label: "Naive net" },
+] as const;
+type GexView = (typeof GEX_VIEWS)[number]["id"];
+
 function heatColor(value: number, maxAbs: number): string {
   if (!maxAbs || !value) return "rgba(255, 255, 255, 0.03)";
   const t = Math.max(-1, Math.min(1, value / maxAbs));
@@ -159,13 +167,65 @@ function heatColor(value: number, maxAbs: number): string {
   return `rgba(255, 107, 125, ${0.14 + 0.76 * -t})`;
 }
 
+function totalHeat(value: number, max: number): string {
+  if (!max || value <= 0) return "rgba(255, 255, 255, 0.03)";
+  const t = Math.max(0, Math.min(1, value / max));
+  return `rgba(139, 124, 255, ${0.12 + 0.78 * t})`;
+}
+
+function isGexStale(asOf: string): boolean {
+  const fetchedAt = Date.parse(asOf);
+  return Number.isFinite(fetchedAt) && Date.now() - fetchedAt > GEX_STALE_MS;
+}
+
+function flipInsertIndex(strikes: number[], flip: number | null): number | null {
+  if (flip === null || strikes.length === 0) return null;
+  const exact = strikes.indexOf(flip);
+  if (exact >= 0) return exact;
+  const below = strikes.findIndex((strike) => strike < flip);
+  return below === -1 ? strikes.length : below;
+}
+
 function GexModule({ gex, onRetry }: { gex: GexHeatmap; onRetry: () => void }) {
+  const [view, setView] = useState<GexView>("total");
+  const [, setStaleTick] = useState(0);
   const cellMap = new Map(gex.cells.map((cell) => [`${cell.strike}|${cell.expiry}`, cell]));
-  const maxAbs = Math.max(1, ...gex.cells.map((cell) => Math.abs(cell.netGex)));
   const nearestStrike =
     gex.strikes.length === 0
       ? null
       : gex.strikes.reduce((best, strike) => (Math.abs(strike - gex.spot) < Math.abs(best - gex.spot) ? strike : best));
+  const stale = gex.cells.length > 0 && isGexStale(gex.asOf);
+  const flipAt = flipInsertIndex(gex.strikes, gex.flip);
+  const maxTotal = Math.max(1, ...gex.cells.map((cell) => cell.callGex + cell.putGex));
+  const maxNaive = Math.max(1, ...gex.cells.map((cell) => Math.abs(cell.callGex - cell.putGex)));
+  const maxSide = Math.max(1, ...gex.cells.flatMap((cell) => [cell.callGex, cell.putGex]));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setStaleTick((tick) => tick + 1), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  function cellValue(strike: number, expiry: string): { call: number; put: number; total: number; naive: number } {
+    const cell = cellMap.get(`${strike}|${expiry}`);
+    const call = cell?.callGex ?? 0;
+    const put = cell?.putGex ?? 0;
+    return { call, put, total: call + put, naive: call - put };
+  }
+
+  function renderFlipRow() {
+    if (gex.flip === null) return null;
+    return (
+      <tr key="gex-flip" className="gex-flip">
+        <th scope="row">
+          flip
+          <small>{formatUsd(gex.flip, 0)}</small>
+        </th>
+        <td colSpan={gex.expiries.length + 1}>
+          <span className="gex-flip-line" />
+        </td>
+      </tr>
+    );
+  }
 
   return (
     <section className="card">
@@ -175,51 +235,72 @@ function GexModule({ gex, onRetry }: { gex: GexHeatmap; onRetry: () => void }) {
           <h2>GEX Heat Map</h2>
         </div>
         <div className="head-meta">
-          <ModuleStamp updatedAt={gex.updatedAt} />
-          <SourceBadge source={gex.source} />
+          {gex.spot > 0 ? <strong className="gex-spot-print">{formatUsd(gex.spot)}</strong> : null}
+          <span className="module-stamp">as of {gex.asOf ? formatTime(gex.asOf) : "—"}</span>
+          <span className="module-stamp">{gex.spotSource}</span>
+          {stale ? <span className="badge badge-stale">STALE</span> : null}
         </div>
       </div>
-      {gex.source.state !== "live" && (
-        <>
-          <AsOf date={gex.asOf} />
-          <button className="retry" onClick={onRetry}>
-            Retry GEX feed
-          </button>
-        </>
-      )}
       {gex.cells.length === 0 ? (
         <div className="empty">
           <p>No live ETH options heat map is available. Placeholder gamma is not shown.</p>
+          <button className="retry" onClick={onRetry}>
+            Retry GEX feed
+          </button>
         </div>
       ) : (
         <>
-          <div className="stat-row">
-            <article>
-              <span>Net GEX</span>
-              <strong className={clsChange(gex.netGex)}>{formatCompactUsd(gex.netGex)}</strong>
-              <small>1% spot move</small>
-            </article>
+          <div className="stat-row gex-stats">
             <article>
               <span>Call wall</span>
-              <strong>{gex.callWall === null ? "—" : formatUsd(gex.callWall, 0)}</strong>
-              <small>largest positive strike</small>
+              <strong>{formatUsd(gex.callWall, 0)}</strong>
+              <small>largest call gamma strike</small>
             </article>
             <article>
               <span>Put wall</span>
-              <strong>{gex.putWall === null ? "—" : formatUsd(gex.putWall, 0)}</strong>
-              <small>largest negative strike</small>
+              <strong>{formatUsd(gex.putWall, 0)}</strong>
+              <small>largest put gamma strike</small>
+            </article>
+            <article>
+              <span>Gamma flip</span>
+              <strong>{gex.flip === null ? "—" : formatUsd(gex.flip, 0)}</strong>
+              <small>naive net zero cross</small>
+            </article>
+            <article>
+              <span>Total OI (ETH)</span>
+              <strong>{gex.oiTotal.toLocaleString("en-US", { maximumFractionDigits: 0 })}</strong>
+              <small>ETH contracts</small>
             </article>
           </div>
-          <p className="note">
-            Dollar gamma by strike and expiry. Calls are positive and puts negative, the usual dealer-short-options
-            convention. Spot {formatUsd(gex.spot)}. Open interest {gex.openInterestEth.toLocaleString("en-US", { maximumFractionDigits: 0 })} ETH
-            across {gex.contractCount} contracts.
-          </p>
-          <div className="gex-legend" aria-hidden="true">
-            <span>Put gamma</span>
-            <i className="gex-legend-bar" />
-            <span>Call gamma</span>
+          <div className="unit-toggle gex-toggle" role="group" aria-label="GEX view">
+            {GEX_VIEWS.map((item) => (
+              <button key={item.id} type="button" className={view === item.id ? "active" : ""} onClick={() => setView(item.id)}>
+                {item.label}
+              </button>
+            ))}
           </div>
+          {view === "naive" ? <p className="gex-note">{gex.note}</p> : null}
+          {gex.sinceExpiry ? <div className="banner slim gex-expiry-banner">{gex.sinceExpiry}</div> : null}
+          {view === "naive" ? (
+            <div className="gex-legend" aria-hidden="true">
+              <span>Put gamma</span>
+              <i className="gex-legend-bar" />
+              <span>Call gamma</span>
+            </div>
+          ) : view === "callsPuts" ? (
+            <div className="gex-legend" aria-hidden="true">
+              <span>Puts</span>
+              <i className="gex-legend-bar gex-legend-puts" />
+              <span>Calls</span>
+              <i className="gex-legend-bar gex-legend-calls" />
+            </div>
+          ) : (
+            <div className="gex-legend" aria-hidden="true">
+              <span>Lower total</span>
+              <i className="gex-legend-bar gex-legend-total" />
+              <span>Higher total</span>
+            </div>
+          )}
           <div className="gex-wrap">
             <table className="gex-table">
               <thead>
@@ -228,35 +309,71 @@ function GexModule({ gex, onRetry }: { gex: GexHeatmap; onRetry: () => void }) {
                   {gex.expiries.map((expiry) => (
                     <th key={expiry}>{formatExpiry(expiry)}</th>
                   ))}
-                  <th>Net</th>
+                  <th>{view === "naive" ? "Net" : view === "callsPuts" ? "C / P" : "Total"}</th>
                 </tr>
               </thead>
               <tbody>
-                {gex.strikes.map((strike) => {
-                  const rowNet = gex.expiries.reduce((sum, expiry) => sum + (cellMap.get(`${strike}|${expiry}`)?.netGex ?? 0), 0);
-                  return (
+                {gex.strikes.flatMap((strike, index) => {
+                  const rows = [];
+                  if (flipAt === index) rows.push(renderFlipRow());
+                  const totals = gex.expiries.reduce(
+                    (sum, expiry) => {
+                      const cell = cellValue(strike, expiry);
+                      return {
+                        call: sum.call + cell.call,
+                        put: sum.put + cell.put,
+                        total: sum.total + cell.total,
+                        naive: sum.naive + cell.naive,
+                      };
+                    },
+                    { call: 0, put: 0, total: 0, naive: 0 },
+                  );
+                  rows.push(
                     <tr key={strike} className={strike === nearestStrike ? "gex-spot" : undefined}>
                       <th scope="row">
                         {formatUsd(strike, 0)}
                         {strike === nearestStrike ? <small>spot</small> : null}
                       </th>
                       {gex.expiries.map((expiry) => {
-                        const cell = cellMap.get(`${strike}|${expiry}`);
-                        const value = cell?.netGex ?? 0;
+                        const cell = cellValue(strike, expiry);
+                        if (view === "callsPuts") {
+                          return (
+                            <td
+                              key={expiry}
+                              className="gex-split"
+                              title={`${formatUsd(strike, 0)} · ${expiry}: calls ${formatCompactUsd(cell.call)} · puts ${formatCompactUsd(cell.put)}`}
+                            >
+                              <span style={{ background: totalHeat(cell.call, maxSide) }}>C {cell.call === 0 ? "·" : formatCompactUsd(cell.call)}</span>
+                              <span style={{ background: heatColor(-cell.put, maxSide) }}>P {cell.put === 0 ? "·" : formatCompactUsd(cell.put)}</span>
+                            </td>
+                          );
+                        }
+                        const value = view === "naive" ? cell.naive : cell.total;
                         return (
                           <td
                             key={expiry}
-                            style={{ background: heatColor(value, maxAbs) }}
-                            title={`${formatUsd(strike, 0)} · ${expiry}: ${formatCompactUsd(value)} · call OI ${(cell?.callOi ?? 0).toFixed(1)} ETH · put OI ${(cell?.putOi ?? 0).toFixed(1)} ETH`}
+                            style={{ background: view === "naive" ? heatColor(value, maxNaive) : totalHeat(value, maxTotal) }}
+                            title={`${formatUsd(strike, 0)} · ${expiry}: ${formatCompactUsd(value)}`}
                           >
                             {value === 0 ? "·" : formatCompactUsd(value)}
                           </td>
                         );
                       })}
-                      <td className={clsChange(rowNet)}>{formatCompactUsd(rowNet)}</td>
-                    </tr>
+                      {view === "callsPuts" ? (
+                        <td className="gex-split">
+                          <span>C {formatCompactUsd(totals.call)}</span>
+                          <span>P {formatCompactUsd(totals.put)}</span>
+                        </td>
+                      ) : (
+                        <td className={view === "naive" ? clsChange(totals.naive) : undefined}>
+                          {formatCompactUsd(view === "naive" ? totals.naive : totals.total)}
+                        </td>
+                      )}
+                    </tr>,
                   );
+                  return rows;
                 })}
+                {flipAt === gex.strikes.length ? renderFlipRow() : null}
               </tbody>
             </table>
           </div>
@@ -1040,7 +1157,7 @@ export function Dashboard() {
           <footer className="site-footer">
             {asset === "sol"
               ? "Data: CoinGecko, DefiLlama, CryptoDataAPI / Farside, Solana RPC, status.solana.com, Kraken. News links go to original publishers."
-              : "Data: CoinGecko, DefiLlama, Farside, validatorqueue.com, ultrasound.money, OKX ETH options, Deribit fallback, Kraken. News links go to original publishers."}
+              : "Data: CoinGecko, DefiLlama, Farside, validatorqueue.com, ultrasound.money, Deribit ETH options, Kraken. News links go to original publishers."}
           </footer>
         </>
       )}
